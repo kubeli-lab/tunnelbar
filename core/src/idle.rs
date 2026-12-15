@@ -7,6 +7,10 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+/// The timeouts a user can pick, in minutes; 0 = never. A tunnel may hold another value (an
+/// older setting): the pickers add it.
+pub const CHOICES_MINUTES: [u32; 6] = [0, 5, 15, 30, 60, 120];
+
 /// What one look at `/metrics` shows.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Reading {
@@ -42,12 +46,7 @@ pub fn parse_metrics(text: &str) -> Option<Reading> {
 
 /// Metrics of a local `cloudflared` process, served on `127.0.0.1:<port>`.
 pub fn fetch_local(port: u16) -> Option<Reading> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(3)))
-        .http_status_as_error(false)
-        .build()
-        .into();
-    let mut response = agent
+    let mut response = crate::http::agent(Duration::from_secs(3), false)
         .get(format!("http://127.0.0.1:{port}/metrics"))
         .call()
         .ok()?;

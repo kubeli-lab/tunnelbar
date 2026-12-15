@@ -348,7 +348,7 @@ const LOOKUP_TIMEOUT: Duration = Duration::from_secs(6);
 pub fn detect_docker(bin: &Path) -> Vec<Found> {
     let args = ["ps", "--format", "{{json .}}"].map(String::from);
     exec::run(bin, &args, None, LOOKUP_TIMEOUT)
-        .map(|out| parse_docker(&out))
+        .map(|out| parse_docker(&out.stdout))
         .unwrap_or_default()
 }
 

@@ -50,15 +50,18 @@ extension HealthView {
     }
 }
 
+/// What a spec is, as the core decides it (one call per read: the rules are not copied here).
 extension SpecView {
+    private var facts: SpecFacts { specFacts(spec: self) }
+
     /// A Named tunnel the app created itself (it has an id and a config file).
-    var drivenNamed: Bool { kind == .named && !tunnelId.isEmpty }
+    var drivenNamed: Bool { facts.driven }
     /// Exists in the Cloudflare account because of this app: deleting it there is part of deleting it here.
-    var remoteBacked: Bool { kind == .managed || drivenNamed }
-    /// A Managed tunnel with an Access application in front of its hostname.
+    var remoteBacked: Bool { facts.remoteBacked }
     /// `cloudflared` runs as a Deployment in a Kubernetes namespace, not on this Mac.
-    var inCluster: Bool { kind == .managed && !k8sNamespace.isEmpty }
-    var protectedByAccess: Bool { kind == .managed && !accessAppId.isEmpty }
+    var inCluster: Bool { facts.inCluster }
+    /// A Managed tunnel with an Access application in front of its hostname.
+    var protectedByAccess: Bool { facts.protected }
     /// A Managed tunnel that would answer anyone, and was not made public on purpose: it will not start.
-    var unprotected: Bool { kind == .managed && accessAppId.isEmpty && !self.public }
+    var unprotected: Bool { facts.unprotected }
 }

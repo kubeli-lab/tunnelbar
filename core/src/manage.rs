@@ -140,108 +140,12 @@ pub fn delete(client: &Client, token: &str, spec: &TunnelSpec) -> Result<(), Api
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
+    use crate::testkit::{Seen, failure, fake_api, ok};
     use std::sync::{Arc, Mutex};
 
     const ACCOUNT: &str = "abc123";
     const ZONE: &str = "beef01";
     const SECRET: &str = "super-secret-api-token";
-
-    #[derive(Debug, Clone)]
-    struct Seen {
-        method: String,
-        path: String,
-        body: String,
-        auth: String,
-    }
-
-    /// A one-request-per-connection fake Cloudflare API. `reply` maps (method, path) to (status, JSON).
-    fn fake_api(
-        reply: impl Fn(&str, &str) -> (u16, String) + Send + 'static,
-    ) -> (Client, Arc<Mutex<Vec<Seen>>>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let log = Arc::clone(&seen);
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { return };
-                let mut raw = Vec::new();
-                let mut buf = [0u8; 4096];
-                let (head, mut body) = loop {
-                    let n = stream.read(&mut buf).unwrap_or(0);
-                    raw.extend_from_slice(&buf[..n]);
-                    if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
-                        break (
-                            String::from_utf8_lossy(&raw[..pos]).into_owned(),
-                            raw[pos + 4..].to_vec(),
-                        );
-                    }
-                    if n == 0 {
-                        return;
-                    }
-                };
-                let length = head
-                    .lines()
-                    .find_map(|l| {
-                        l.to_ascii_lowercase()
-                            .strip_prefix("content-length:")
-                            .map(|v| v.trim().parse::<usize>().unwrap())
-                    })
-                    .unwrap_or(0);
-                while body.len() < length {
-                    let n = stream.read(&mut buf).unwrap_or(0);
-                    if n == 0 {
-                        break;
-                    }
-                    body.extend_from_slice(&buf[..n]);
-                }
-                let mut first = head.lines().next().unwrap().split(' ');
-                let (method, path) = (
-                    first.next().unwrap().to_owned(),
-                    first.next().unwrap().to_owned(),
-                );
-                let auth = head
-                    .lines()
-                    .find_map(|l| {
-                        l.strip_prefix("authorization: ")
-                            .or_else(|| l.strip_prefix("Authorization: "))
-                    })
-                    .unwrap_or("")
-                    .to_owned();
-                let (status, json) = reply(&method, &path);
-                log.lock().unwrap().push(Seen {
-                    method,
-                    path,
-                    body: String::from_utf8_lossy(&body).into_owned(),
-                    auth,
-                });
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json}",
-                    json.len()
-                );
-            }
-        });
-        (Client::with_base(&base), seen)
-    }
-
-    fn ok(result: &str) -> (u16, String) {
-        (
-            200,
-            format!(r#"{{"success":true,"errors":[],"result":{result}}}"#),
-        )
-    }
-
-    fn failure(message: &str) -> (u16, String) {
-        (
-            400,
-            format!(
-                r#"{{"success":false,"errors":[{{"code":1,"message":"{message}"}}],"result":null}}"#
-            ),
-        )
-    }
 
     fn spec() -> TunnelSpec {
         TunnelSpec {

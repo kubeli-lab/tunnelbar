@@ -89,10 +89,7 @@ impl Installer {
                 detail: e.to_string(),
             }
         };
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(180)))
-            .build()
-            .into();
+        let agent = crate::http::agent(Duration::from_secs(180), true);
 
         let release: Release = agent
             .get(&self.api)
@@ -182,7 +179,7 @@ impl Installer {
             Duration::from_secs(15),
         )
         .map_err(|f| InstallError::Unpack(format!("it does not start: {f:?}")))?;
-        let version = said.lines().next().unwrap_or("").trim().to_owned();
+        let version = said.stdout.lines().next().unwrap_or("").trim().to_owned();
         if !version.contains("cloudflared") {
             return Err(InstallError::Unpack(format!(
                 "unexpected --version output: {version}"
@@ -217,7 +214,8 @@ fn sha256(file: &Path) -> Result<String, InstallError> {
         Duration::from_secs(60),
     )
     .map_err(|f| InstallError::Unpack(format!("cannot compute the checksum: {f:?}")))?;
-    out.split_whitespace()
+    out.stdout
+        .split_whitespace()
         .next()
         .map(str::to_ascii_lowercase)
         .ok_or_else(|| InstallError::Unpack("empty checksum output".into()))

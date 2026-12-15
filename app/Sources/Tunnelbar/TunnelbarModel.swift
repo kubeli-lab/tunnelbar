@@ -2,38 +2,18 @@ import AppKit
 import Observation
 import ServiceManagement
 
-/// Overall state shown by the menu bar icon.
-enum GlobalState {
-    case idle  // no tunnel running
-    case active  // at least one running, none failed
-    case error  // at least one failed
-}
-
 /// One line of the merged list: a Tunnel saved on this Mac, a Tunnel of the Cloudflare account,
-/// or both (matched by Tunnel id; an older Named tunnel run by name matches on that name).
+/// or both. Which is which, and what is live, is decided by the core (`mergeEntries`).
 struct TunnelEntry: Identifiable {
     let id: String
     let local: TunnelView?
     let cloud: RemoteTunnelView?
+    /// Runs on this Mac (or in a cluster it was started in), or failed here and needs a look.
+    let runsHere: Bool
+    /// Runs here, or Cloudflare says it is connected from somewhere.
+    let isLive: Bool
 
     var name: String { local?.spec.name ?? cloud?.name ?? "" }
-
-    /// Runs on this Mac (or in a cluster it was started in), or failed here and needs a look.
-    var runsHere: Bool {
-        guard let local else { return false }
-        if local.active { return true }
-        if case .failed = local.state { return true }
-        return false
-    }
-
-    /// Runs here, or Cloudflare says it is connected from somewhere.
-    var isLive: Bool {
-        if let local {
-            if local.active { return true }
-            if case .failed = local.state { return true }
-        }
-        return cloud?.health == .healthy || cloud?.health == .degraded
-    }
 }
 
 /// Where the menu bar panel sends the user in the window.
@@ -68,19 +48,26 @@ private final class Listener: TunnelListener {
 @MainActor
 final class TunnelbarModel {
     private(set) var tunnels: [TunnelView] = []
+    /// What the core says about the saved Tunnels as a whole (icon, watchers, quitting).
+    private(set) var summary = SummaryView(
+        global: .idle, running: 0, quitStopsTunnels: false, needsIdleWatch: false, hasClusterTunnels: false)
+    /// The account's Tunnels (from the API, or from `cloudflared tunnel list`).
     private(set) var remote: [RemoteTunnelView] = []
+    /// Saved Tunnels first, then the account's Tunnels this app does not know.
+    private(set) var entries: [TunnelEntry] = []
     private(set) var remoteState: RemoteState = .notConfigured
-    private(set) var cliTunnels: [CliTunnelView] = []
     private(set) var accounts: [AccountView] = []
     private(set) var routes: [String: [RouteView]] = [:]
     private(set) var accountId = ""
     private(set) var cloudflaredPath: String?
     private(set) var cloudflaredSetting = ""
     private(set) var hasToken = TokenStore.exists()
+    /// An API call can be made (the core decides how: see `credentialsReady`).
+    private(set) var credentialsReady = false
     private(set) var startError: String?
     /// Minutes without traffic before a running tunnel is stopped; 0 = never.
-    private(set) var idleMinutes = 30
-    private(set) var cli = CliStatus(installed: false, loggedIn: false, accountId: "", zoneId: "", sinceUnix: 0)
+    private(set) var idleMinutes = 0
+    private(set) var cli = CliStatus(installed: false, loggedIn: false, accountId: "", zoneId: "", sinceUnix: 0, certPath: "")
     private(set) var cloudflaredDownloaded = false
     private(set) var installing = false
     private(set) var installError: String?
@@ -113,33 +100,17 @@ final class TunnelbarModel {
         refreshRemote()
     }
 
-    /// The account's Tunnels: from the API, or, as a fallback, from `cloudflared tunnel list`
-    /// (no health or routes there, only whether a connector is running).
-    var cloudTunnels: [RemoteTunnelView] {
-        if case .viaCli = remoteState {
-            return cliTunnels.map {
-                RemoteTunnelView(
-                    id: $0.id, name: $0.name, health: $0.connections > 0 ? .healthy : .inactive,
-                    remotelyManaged: false, createdAt: $0.createdAt)
-            }
+    private func rebuildEntries() {
+        entries = mergeEntries(tunnels: tunnels, clouds: remote).map { entry in
+            TunnelEntry(
+                id: entry.id, local: entry.local.map { tunnels[Int($0)] }, cloud: entry.cloud.map { remote[Int($0)] },
+                runsHere: entry.runsHere, isLive: entry.isLive)
         }
-        return remote
     }
 
-    /// Saved Tunnels first, in config order, then the account's Tunnels this app does not know.
-    var entries: [TunnelEntry] {
-        let clouds = cloudTunnels
-        var used = Set<String>()
-        var result = tunnels.map { tunnel -> TunnelEntry in
-            let spec = tunnel.spec
-            let match =
-                clouds.first { !spec.tunnelId.isEmpty && $0.id == spec.tunnelId }
-                ?? (spec.kind == .named && !spec.drivenNamed ? clouds.first { $0.name == spec.target } : nil)
-            if let match { used.insert(match.id) }
-            return TunnelEntry(id: spec.id, local: tunnel, cloud: match)
-        }
-        result += clouds.filter { !used.contains($0.id) }.map { TunnelEntry(id: "cloud-" + $0.id, local: nil, cloud: $0) }
-        return result
+    private func setRemote(_ list: [RemoteTunnelView]) {
+        remote = list
+        rebuildEntries()
     }
 
     /// What the menu bar panel lists: every saved tunnel, the ones that run (or failed) here first,
@@ -154,10 +125,10 @@ final class TunnelbarModel {
     var coreReady: Bool { core != nil }
 
     /// Saved tunnels that run now.
-    var runningCount: Int { tunnels.filter(\.active).count }
+    var runningCount: Int { Int(summary.running) }
 
     /// A tunnel started from this Mac dies with the app; one in a cluster keeps running.
-    var quitStopsTunnels: Bool { tunnels.contains { $0.active && !$0.spec.inCluster } }
+    var quitStopsTunnels: Bool { summary.quitStopsTunnels }
 
     var iconLabel: String {
         switch globalState {
@@ -167,24 +138,24 @@ final class TunnelbarModel {
         }
     }
 
-    /// An API call can be made: with the settings token (and a chosen account), or with the
-    /// cloudflared login, which carries its own account and zone.
-    var credentialsReady: Bool { hasToken ? !accountId.isEmpty : cli.loggedIn }
+    /// Somewhere to list the account's Tunnels from: the settings token or the cloudflared login.
+    var hasRemoteSource: Bool { hasToken || cli.loggedIn }
 
-    var globalState: GlobalState {
-        if tunnels.contains(where: { if case .failed = $0.state { true } else { false } }) { return .error }
-        return tunnels.contains { $0.state == .running || $0.state == .starting } ? .active : .idle
-    }
+    var globalState: GlobalStateView { summary.global }
 
     func reload() {
         guard let core else { return }
-        tunnels = core.tunnels()
-        accountId = core.accountId()
-        cloudflaredPath = core.cloudflaredPath()
-        cloudflaredSetting = core.cloudflaredSetting()
-        cloudflaredDownloaded = core.cloudflaredIsDownloaded()
-        cli = core.cliStatus()
-        idleMinutes = Int(core.idleTimeoutMinutes())
+        let snapshot = core.snapshot()
+        tunnels = snapshot.tunnels
+        summary = snapshot.summary
+        accountId = snapshot.accountId
+        cloudflaredPath = snapshot.cloudflaredPath
+        cloudflaredSetting = snapshot.cloudflaredSetting
+        cloudflaredDownloaded = snapshot.cloudflaredDownloaded
+        cli = snapshot.cli
+        idleMinutes = Int(snapshot.idleMinutes)
+        credentialsReady = core.credentialsReady(apiToken: TokenStore.read())
+        rebuildEntries()
         watchClusters()
         watchIdle()
     }
@@ -206,9 +177,7 @@ final class TunnelbarModel {
     /// While a tunnel runs and a timeout is set, looks at its traffic every 30 seconds; the core
     /// stops the ones that carried none for the whole timeout. Starts and stops by itself.
     private func watchIdle() {
-        // Some running tunnel has a timeout: its own, else the app-wide one.
-        let needed = tunnels.contains { $0.active && ($0.spec.idleMinutes ?? UInt32(idleMinutes)) > 0 }
-        if !needed {
+        if !summary.needsIdleWatch {
             idleLoop?.cancel()
             idleLoop = nil
             return
@@ -255,14 +224,11 @@ final class TunnelbarModel {
         }
     }
 
+    /// A tunnel in a cluster is scaled down with `kubectl`: off the main thread.
     func stop(_ id: String) {
         guard let core else { return }
-        guard tunnels.first(where: { $0.spec.id == id })?.spec.inCluster == true else {
-            core.stop(id: id)
-            return refreshRemoteSoon()
-        }
         Task {
-            do { try await Task.detached { try core.stopInCluster(id: id) }.value } catch { showError(describe(error)) }
+            do { try await Task.detached { try core.stop(id: id) }.value } catch { showError(describe(error)) }
             reload()
             refreshRemoteSoon()
         }
@@ -275,8 +241,7 @@ final class TunnelbarModel {
     /// While some tunnel runs in a cluster, re-reads its Deployment every few seconds: the pod can
     /// start, crash or be stopped from outside. Starts and stops by itself.
     func watchClusters() {
-        let needed = tunnels.contains { $0.spec.inCluster }
-        if !needed {
+        if !summary.hasClusterTunnels {
             clusterLoop?.cancel()
             clusterLoop = nil
             return
@@ -329,74 +294,28 @@ final class TunnelbarModel {
     }
 
     /// Removes the Tunnel from this app only; a Managed Tunnel stays in Cloudflare.
-    func forget(_ id: String) { run { try $0.delete(id: id) } }
+    func forget(_ id: String) { run { try $0.forget(id: id) } }
 
-    /// Deletes a Managed Tunnel, its DNS record and the Tunnel in Cloudflare. On failure it stays
-    /// saved, so the deletion can be retried.
-    func deleteManaged(_ id: String) {
+    /// Saves a Tunnel, new or edited, whatever its kind. A new Managed Tunnel is created in
+    /// Cloudflare (a few seconds, network); the core decides what each kind needs.
+    func save(_ spec: SpecView) async throws {
         guard let core else { return }
-        let token = TokenStore.read()
-        Task {
-            do {
-                try await Task.detached { try core.deleteManaged(apiToken: token, id: id) }.value
-                show(L("notice.deleted"))
-                refreshRemote()
-            } catch {
-                showError(describe(error))
-            }
-            reload()
-        }
-    }
-
-    /// Saves a Tunnel. A new Managed Tunnel is created in Cloudflare (a few seconds, network);
-    /// editing one updates the service its hostname points at.
-    func save(_ spec: SpecView, isNew: Bool) async throws {
-        guard let core else { return }
-        if spec.kind == .managed {
-            let token = TokenStore.read()  // nil: the core falls back to the cloudflared login
-            if isNew {
-                _ = try await Task.detached { try core.createManaged(apiToken: token, spec: spec) }.value
-            } else {
-                try await Task.detached {
-                    try core.updateManaged(apiToken: token, id: spec.id, service: spec.target)
-                }.value
-                // Who may reach the hostname: only touched when it changed.
-                let before = tunnels.first { $0.spec.id == spec.id }?.spec
-                if before?.allowedMail != spec.allowedMail || before?.public != spec.public {
-                    _ = try await Task.detached {
-                        try core.protectManaged(apiToken: token, id: spec.id, mails: spec.allowedMail, public: spec.public)
-                    }.value
-                }
-                if before?.idleMinutes != spec.idleMinutes {
-                    try core.setTunnelIdle(id: spec.id, minutes: spec.idleMinutes)
-                }
-            }
-            refreshRemote()
-        } else if spec.kind == .named && (isNew || spec.drivenNamed) {
-            if isNew {
-                _ = try await Task.detached { try core.createNamed(spec: spec) }.value
-            } else {
-                try core.updateNamed(id: spec.id, service: spec.target)
-                if tunnels.first(where: { $0.spec.id == spec.id })?.spec.idleMinutes != spec.idleMinutes {
-                    try core.setTunnelIdle(id: spec.id, minutes: spec.idleMinutes)
-                }
-                // The running process keeps the config it started with.
-                if tunnels.first(where: { $0.spec.id == spec.id })?.state == .running { show(L("notice.restart")) }
-            }
-        } else {
-            try core.save(spec: spec)
-        }
+        let token = TokenStore.read()  // nil: the core falls back to the cloudflared login
+        let saved = try await Task.detached { try core.save(apiToken: token, spec: spec) }.value
+        if spec.kind == .managed { refreshRemote() }
+        // The running process keeps the config it started with.
+        if saved.restartNeeded { show(L("notice.restart")) }
         reload()
     }
 
-    /// Deletes what the app created in Cloudflare for this Tunnel, then the Tunnel itself.
+    /// Deletes what the app created in Cloudflare for this Tunnel, then the Tunnel itself. On
+    /// failure it stays saved, so the deletion can be retried.
     func deleteRemoteBacked(_ spec: SpecView) {
-        if spec.kind == .managed { return deleteManaged(spec.id) }
         guard let core else { return }
         let token = TokenStore.read()
         Task {
             do {
-                let dnsRemoved = try await Task.detached { try core.deleteNamed(id: spec.id, apiToken: token) }.value
+                let dnsRemoved = try await Task.detached { try core.deleteRemoteBacked(apiToken: token, id: spec.id) }.value
                 if dnsRemoved { show(L("notice.deleted")) } else { showSticky(L("notice.deletedKeepDns", spec.hostname)) }
                 refreshRemote()
             } catch {
@@ -458,17 +377,19 @@ final class TunnelbarModel {
     func saveToken(_ token: String) {
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        guard TokenStore.save(trimmed) else { return showError(L("error.keychain")) }
+        guard TokenStore.save(trimmed) else { return showError(L("error.tokenSave")) }
         hasToken = true
+        reload()
         refreshRemote()
     }
 
     func removeToken() {
         TokenStore.delete()
         hasToken = false
-        remote = []
+        setRemote([])
         accounts = []
         routes = [:]
+        reload()
         refreshRemote()
     }
 
@@ -479,57 +400,36 @@ final class TunnelbarModel {
 
     func setCloudflaredPath(_ path: String) { run { try $0.setCloudflaredPath(path: path) } }
 
-    /// Lists the account's named Tunnels. The settings token is used when there is one, otherwise
-    /// the cloudflared login's. Network calls run off the main thread.
+    /// Lists the account's Tunnels. The core picks the source (the settings token, else the
+    /// cloudflared login) and falls back to `cloudflared tunnel list` when the login's token lacks
+    /// a permission. Network calls run off the main thread.
     func refreshRemote() {
         guard let core else { return }
         let token = TokenStore.read()
-        guard token != nil || cli.loggedIn else {
-            cliTunnels = []
-            remote = []
-            remoteState = .notConfigured
-            return
-        }
-        remoteState = .loading
-        let saved = accountId
+        if case .notConfigured = remoteState {} else { remoteState = .loading }
         Task {
             do {
-                // With the settings token, the account must be chosen; the certificate implies it.
-                if token != nil && saved.isEmpty {
-                    let list = try await Task.detached { try core.fetchAccounts(apiToken: token) }.value
-                    accounts = list
-                    guard list.count == 1 else {
-                        remote = []
-                        remoteState = .failed(L("remote.chooseAccount"))
-                        return
-                    }
-                    try core.setAccount(accountId: list[0].id)
-                    reload()
+                let listing = try await Task.detached { try core.listRemote(apiToken: token) }.value
+                switch listing.kind {
+                case .notConfigured:
+                    setRemote([])
+                    remoteState = .notConfigured
+                case .needsAccount:
+                    accounts = listing.accounts
+                    setRemote([])
+                    remoteState = .failed(L("remote.chooseAccount"))
+                case .api:
+                    setRemote(listing.tunnels)
+                    remoteState = .loaded
+                case .viaCli:
+                    setRemote(listing.tunnels)
+                    remoteState = .viaCli
                 }
-                let list = try await Task.detached { try core.fetchRemoteTunnels(apiToken: token) }.value
-                remote = list
-                remoteState = .loaded
-                reload()
+                reload()  // the core may have chosen the only account
             } catch {
-                // The certificate's token may lack a permission: the CLI can still list the tunnels.
-                if token == nil && cli.loggedIn {
-                    await listViaCli(core)
-                } else {
-                    remote = []
-                    remoteState = .failed(describe(error))
-                }
+                setRemote([])
+                remoteState = .failed(describe(error))
             }
-        }
-    }
-
-    private func listViaCli(_ core: Tunnelbar) async {
-        do {
-            cliTunnels = try await Task.detached { try core.cliTunnels() }.value
-            remote = []
-            remoteState = .viaCli
-        } catch {
-            cliTunnels = []
-            remoteState = .failed(describe(error))
         }
     }
 
@@ -562,7 +462,7 @@ final class TunnelbarModel {
 
     /// Opens Cloudflare's "create API token" page with Tunnelbar's permissions ticked.
     func openTokenPage() {
-        guard let core, let url = URL(string: core.tokenTemplateUrl()) else { return }
+        guard let url = URL(string: tokenTemplateUrl()) else { return }
         NSWorkspace.shared.open(url)
     }
 

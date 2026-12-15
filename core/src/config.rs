@@ -1,6 +1,6 @@
 //! What Tunnelbar keeps between launches: the saved Tunnels and two settings.
 //! One TOML file, written atomically. The Cloudflare API token is never stored here
-//! (the app keeps it in the macOS Keychain).
+//! (the app keeps it in a file of its own, mode 0600).
 
 use std::path::{Path, PathBuf};
 

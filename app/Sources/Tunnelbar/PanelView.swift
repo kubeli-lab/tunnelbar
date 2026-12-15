@@ -55,7 +55,7 @@ struct PanelView: View {
         HStack {
             Text(L("panel.title")).font(.headline)
             Spacer()
-            if model.hasToken || model.cli.loggedIn {
+            if model.hasRemoteSource {
                 IconButton(title: L("remote.refresh"), systemImage: "arrow.clockwise") { model.refreshRemote() }
             }
         }

@@ -35,7 +35,7 @@ struct MainWindow: View {
                 Button { request(.form(nil)) } label: { Label(L("panel.add"), systemImage: "plus") }
                     .keyboardShortcut("n").disabled(!model.coreReady).help(L("panel.add"))
                 Button { model.refreshRemote() } label: { Label(L("remote.refresh"), systemImage: "arrow.clockwise") }
-                    .keyboardShortcut("r").disabled(!(model.hasToken || model.cli.loggedIn)).help(L("remote.refresh"))
+                    .keyboardShortcut("r").disabled(!model.hasRemoteSource).help(L("remote.refresh"))
                 // Same button in and out: the gear opens the settings and closes them again.
                 Button { request(pane == .settings ? .detail : .settings) } label: {
                     Label(L("settings.title"), systemImage: "gearshape")
@@ -245,9 +245,9 @@ private struct TunnelDetail: View {
 
     /// How long this tunnel may go without traffic: its own setting, else the global one.
     private var idleText: String {
-        let minutes = spec.idleMinutes.map(Int.init)
-        if let own = minutes { return own == 0 ? L("detail.idleNever") : L("detail.idleOwn", String(own)) }
-        return model.idleMinutes == 0 ? L("detail.idleNever") : L("detail.idleDefault", String(model.idleMinutes))
+        if tunnel.idleMinutes == 0 { return L("detail.idleNever") }
+        let minutes = String(tunnel.idleMinutes)
+        return spec.idleMinutes == nil ? L("detail.idleDefault", minutes) : L("detail.idleOwn", minutes)
     }
 
     var body: some View {

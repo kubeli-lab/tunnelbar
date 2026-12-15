@@ -84,6 +84,26 @@ pub struct Remote {
     pub access_app_id: String,
 }
 
+/// What a form field is missing, before the spec is checked in full.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Problem {
+    Name,
+    Target,
+    Hostname,
+    Mails,
+}
+
+/// Trimmed, no blanks, no duplicates.
+pub fn clean_mails(mails: Vec<String>) -> Vec<String> {
+    let mut clean: Vec<String> = Vec::new();
+    for mail in mails.into_iter().map(|m| m.trim().to_owned()) {
+        if !mail.is_empty() && !clean.contains(&mail) {
+            clean.push(mail);
+        }
+    }
+    clean
+}
+
 /// Why a spec cannot be saved.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SpecError {
@@ -267,6 +287,68 @@ impl TunnelSpec {
     pub fn public_url(&self) -> Option<String> {
         (self.kind == Kind::Managed || self.is_driven())
             .then(|| format!("https://{}", self.hostname))
+    }
+
+    /// Exists in the Cloudflare account because of this app: deleting it there is part of
+    /// deleting it here, and its name and hostname no longer change.
+    pub fn remote_backed(&self) -> bool {
+        self.kind == Kind::Managed || self.is_driven()
+    }
+
+    /// A Managed Tunnel with an Access application in front of its hostname.
+    pub fn protected_by_access(&self) -> bool {
+        self.kind == Kind::Managed && !self.remote.access_app_id.is_empty()
+    }
+
+    /// The spec as it is saved, whoever typed it: text trimmed, hostname in lowercase, and only
+    /// the fields that mean something for the kind. A public Managed Tunnel is public on purpose,
+    /// so it carries no emails.
+    pub fn normalized(mut self) -> Self {
+        self.name = self.name.trim().to_owned();
+        self.target = self.target.trim().to_owned();
+        self.hostname = self.hostname.trim().to_lowercase();
+        let mails = clean_mails(std::mem::take(&mut self.allowed_mail));
+        match self.kind {
+            Kind::Quick => {
+                self.allowed_mail = mails;
+                self.public = false;
+                self.k8s = K8s::default();
+            }
+            Kind::Named => {
+                self.public = false;
+                self.k8s = K8s::default();
+            }
+            Kind::Managed => {
+                if !self.public {
+                    self.allowed_mail = mails;
+                }
+            }
+        }
+        self
+    }
+
+    /// The first thing that stops a draft from being saved, for a form to say before any round
+    /// trip. `creating`: the Tunnel does not exist yet (a new Named Tunnel needs its hostname).
+    pub fn first_problem(&self, creating: bool) -> Option<Problem> {
+        let spec = self.clone().normalized();
+        if spec.name.is_empty() {
+            return Some(Problem::Name);
+        }
+        if spec.target.is_empty() {
+            return Some(Problem::Target);
+        }
+        let needs_hostname = match spec.kind {
+            Kind::Managed => true,
+            Kind::Named => creating || spec.is_driven(),
+            Kind::Quick => false,
+        };
+        if needs_hostname && !valid_hostname(&spec.hostname) {
+            return Some(Problem::Hostname);
+        }
+        if spec.check_access().is_err() {
+            return Some(Problem::Mails);
+        }
+        None
     }
 }
 
@@ -491,5 +573,70 @@ mod tests {
         // Its own 0 means never, even when the default is a timeout.
         spec.idle_minutes = Some(0);
         assert_eq!(spec.idle_limit(30), None);
+    }
+    #[test]
+    fn normalizing_keeps_only_what_the_kind_uses() {
+        let draft = TunnelSpec {
+            name: "  web ".into(),
+            target: " http://localhost:3000 ".into(),
+            hostname: " Web.Example.COM ".into(),
+            allowed_mail: vec![" a@x.fr ".into(), "".into(), "a@x.fr".into()],
+            public: true,
+            k8s: K8s {
+                context: "c".into(),
+                namespace: "n".into(),
+            },
+            ..quick("x", &[])
+        };
+        let quick_spec = draft.clone().normalized();
+        assert_eq!(quick_spec.name, "web");
+        assert_eq!(quick_spec.hostname, "web.example.com");
+        assert_eq!(quick_spec.allowed_mail, ["a@x.fr"]);
+        assert!(!quick_spec.public && quick_spec.k8s == K8s::default());
+
+        let named = TunnelSpec {
+            kind: Kind::Named,
+            ..draft.clone()
+        }
+        .normalized();
+        assert!(named.allowed_mail.is_empty());
+
+        // Public is a choice: it wins over typed emails.
+        let public = TunnelSpec {
+            kind: Kind::Managed,
+            ..draft.clone()
+        }
+        .normalized();
+        assert!(public.public && public.allowed_mail.is_empty());
+        assert_eq!(public.k8s.namespace, "n");
+
+        let guarded = TunnelSpec {
+            kind: Kind::Managed,
+            public: false,
+            ..draft
+        }
+        .normalized();
+        assert_eq!(guarded.allowed_mail, ["a@x.fr"]);
+    }
+
+    #[test]
+    fn a_draft_names_its_first_problem() {
+        let mut spec = managed(&[], false);
+        spec.hostname = "multica.example.com".into();
+        assert_eq!(spec.first_problem(true), Some(Problem::Mails));
+        spec.public = true;
+        assert_eq!(spec.first_problem(true), None);
+        spec.hostname = "nodots".into();
+        assert_eq!(spec.first_problem(true), Some(Problem::Hostname));
+        spec.name = "  ".into();
+        assert_eq!(spec.first_problem(true), Some(Problem::Name));
+
+        // A Named Tunnel run by name (legacy) needs no hostname; a new one does.
+        let legacy = TunnelSpec {
+            kind: Kind::Named,
+            ..quick("my-tunnel", &[])
+        };
+        assert_eq!(legacy.first_problem(false), None);
+        assert_eq!(legacy.first_problem(true), Some(Problem::Hostname));
     }
 }

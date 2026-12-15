@@ -2,7 +2,7 @@
 "error.cloudflare" = "Cloudflare: %1$@";
 "error.configFile" = "Config file: %1$@";
 "error.invalidSpec" = "Invalid tunnel: %1$@";
-"error.keychain" = "Could not save the token.";
+"error.tokenSave" = "Could not save the token.";
 "error.network" = "Network error: %1$@";
 "error.noAccount" = "No Cloudflare account selected.";
 "error.noToken" = "No API token.";
