@@ -7,7 +7,7 @@ enum StatusIcon {
     private static let active = glyph(dimmed: false)
     private static let error = withRedDot(active)
 
-    static func image(for state: GlobalState) -> NSImage {
+    static func image(for state: GlobalStateView) -> NSImage {
         switch state {
         case .idle: idle
         case .active: active

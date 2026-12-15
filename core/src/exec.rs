@@ -19,13 +19,27 @@ pub(crate) enum Failure {
     },
 }
 
-/// Standard output on success.
+/// What a program printed when it succeeded.
+#[derive(Debug)]
+pub(crate) struct Output {
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl Output {
+    /// Both streams, one after the other: `cloudflared` reports on standard error.
+    pub fn combined(&self) -> String {
+        format!("{}\n{}", self.stdout, self.stderr)
+    }
+}
+
+/// Runs `bin` to the end or the time limit.
 pub(crate) fn run(
     bin: &Path,
     args: &[String],
     stdin: Option<&str>,
     timeout: Duration,
-) -> Result<String, Failure> {
+) -> Result<Output, Failure> {
     let mut child = Command::new(bin)
         .args(args)
         .stdin(if stdin.is_some() {
@@ -75,7 +89,7 @@ pub(crate) fn run(
         err.join().unwrap_or_default(),
     );
     if status.success() {
-        Ok(stdout)
+        Ok(Output { stdout, stderr })
     } else {
         Err(Failure::Exit { stdout, stderr })
     }

@@ -361,13 +361,8 @@ impl Client {
 
     /// A different API root: tests point it at a local fake server.
     pub fn with_base(base: &str) -> Self {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(15)))
-            .http_status_as_error(false)
-            .build()
-            .into();
         Self {
-            agent,
+            agent: crate::http::agent(Duration::from_secs(15), false),
             base: base.trim_end_matches('/').to_owned(),
         }
     }

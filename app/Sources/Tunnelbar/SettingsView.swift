@@ -155,7 +155,7 @@ struct SettingsView: View {
     }
 
     private var idleSection: some View {
-        let choices = Array(Set([0, 5, 15, 30, 60, 120, model.idleMinutes])).sorted()
+        let choices = Array(Set(idleChoices().map(Int.init) + [model.idleMinutes])).sorted()
         return VStack(alignment: .leading, spacing: 6) {
             Text(L("settings.idle")).font(.subheadline)
             Picker("", selection: Binding(get: { model.idleMinutes }, set: { model.setIdleMinutes($0) })) {
@@ -191,7 +191,7 @@ struct SettingsView: View {
                         detail(L("settings.cliSince"), Date(timeIntervalSince1970: TimeInterval(model.cli.sinceUnix))
                             .formatted(date: .abbreviated, time: .shortened))
                     }
-                    detail(L("settings.cliFile"), "~/.cloudflared/cert.pem")
+                    detail(L("settings.cliFile"), (model.cli.certPath as NSString).abbreviatingWithTildeInPath)
                 }
                 .padding(8).background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
             }

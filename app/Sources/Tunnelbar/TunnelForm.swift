@@ -26,6 +26,8 @@ struct TunnelForm: View {
     @State private var clusterError: String?
     @State private var error: String?
     @State private var busy = false
+    /// The id a new tunnel gets, fixed for the life of the form.
+    @State private var newId = UUID().uuidString
     @State private var askDiscard = false
 
     /// A tunnel created by the app exists in Cloudflare: its name and hostname cannot change here.
@@ -39,26 +41,30 @@ struct TunnelForm: View {
     private var trimmedName: String { name.trimmingCharacters(in: .whitespaces) }
     private var trimmedTarget: String { target.trimmingCharacters(in: .whitespaces) }
     private var trimmedHostname: String { hostname.trimmingCharacters(in: .whitespaces).lowercased() }
-    private var hasMails: Bool { mails.split(separator: ",").contains { !$0.trimmingCharacters(in: .whitespaces).isEmpty } }
 
-    private var hostnameLooksValid: Bool {
-        !trimmedHostname.isEmpty && trimmedHostname.contains(".") && !trimmedHostname.contains("://")
-            && !trimmedHostname.contains(where: { $0.isWhitespace || $0 == "/" })
+    /// The spec as typed, untrimmed: the core normalizes it and says what is missing.
+    private var draft: SpecView {
+        SpecView(
+            id: editing?.id ?? newId, name: name, kind: kind, target: target,
+            allowedMail: mails.split(separator: ",").map(String.init), hostname: hostname,
+            accountId: editing?.accountId ?? "", tunnelId: editing?.tunnelId ?? "", zoneId: editing?.zoneId ?? "",
+            dnsRecordId: editing?.dnsRecordId ?? "", accessAppId: editing?.accessAppId ?? "",
+            public: isPublic,
+            k8sContext: inCluster ? context : "", k8sNamespace: inCluster ? namespace : "",
+            configPath: editing?.configPath ?? "", idleMinutes: idleChoice)
     }
 
     /// The first thing that stops the form from being saved, in words; nil when it can be.
+    /// The rules are the core's (`specProblem`); only the namespace toggle is the form's own.
     private var problem: String? {
-        if trimmedName.isEmpty { return L("form.invalid.name") }
-        if trimmedTarget.isEmpty { return L("form.invalid.target") }
-        switch kind {
-        case .managed:
-            if !hostnameLooksValid { return L("form.invalid.hostname") }
-            if !isPublic && !hasMails { return L("form.invalid.mails") }
-            if inCluster && namespace.isEmpty { return L("form.invalid.namespace") }
-        case .named where !legacyNamed:
-            if !hostnameLooksValid { return L("form.invalid.hostname") }
-        default: break
+        switch specProblem(spec: draft, creating: editing == nil) {
+        case .name: return L("form.invalid.name")
+        case .target: return L("form.invalid.target")
+        case .hostname: return L("form.invalid.hostname")
+        case .mails: return L("form.invalid.mails")
+        case nil: break
         }
+        if kind == .managed && inCluster && namespace.isEmpty { return L("form.invalid.namespace") }
         return nil
     }
 
@@ -205,23 +211,12 @@ struct TunnelForm: View {
     }
 
     private func save() {
-        let list = mails.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        let spec = SpecView(
-            id: editing?.id ?? UUID().uuidString, name: name.trimmingCharacters(in: .whitespaces), kind: kind,
-            target: target.trimmingCharacters(in: .whitespaces),
-            allowedMail: (kind == .quick || (kind == .managed && !isPublic)) ? list : [],
-            hostname: hostname.trimmingCharacters(in: .whitespaces).lowercased(),
-            accountId: editing?.accountId ?? "", tunnelId: editing?.tunnelId ?? "", zoneId: editing?.zoneId ?? "",
-            dnsRecordId: editing?.dnsRecordId ?? "", accessAppId: editing?.accessAppId ?? "",
-            public: kind == .managed && isPublic,
-            k8sContext: kind == .managed && inCluster ? context : "",
-            k8sNamespace: kind == .managed && inCluster ? namespace : "",
-            configPath: editing?.configPath ?? "", idleMinutes: idleChoice)
+        let spec = draft
         busy = true
         error = nil
         Task {
             do {
-                try await model.save(spec, isNew: editing == nil)
+                try await model.save(spec)
                 done(spec.id)
             } catch {
                 self.error = describe(error)
@@ -232,7 +227,7 @@ struct TunnelForm: View {
 
     /// The timeout of this tunnel alone; "default" follows Settings.
     private var idlePicker: some View {
-        let choices = Array(Set([0, 5, 15, 30, 60, 120] + (idleChoice.map { [$0] } ?? []))).sorted()
+        let choices = Array(Set(idleChoices() + (idleChoice.map { [$0] } ?? []))).sorted()
         return VStack(alignment: .leading, spacing: 4) {
             Picker(L("form.idle"), selection: $idleChoice) {
                 Text(L("form.idleDefault", model.idleMinutes == 0 ? L("settings.idleNever") : L("form.idleMinutes", String(model.idleMinutes))))

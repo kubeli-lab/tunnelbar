@@ -2,7 +2,7 @@
 "error.cloudflare" = "Cloudflare : %1$@";
 "error.configFile" = "Fichier de configuration : %1$@";
 "error.invalidSpec" = "Tunnel invalide : %1$@";
-"error.keychain" = "Impossible d'enregistrer le jeton.";
+"error.tokenSave" = "Impossible d'enregistrer le jeton.";
 "error.network" = "Erreur réseau : %1$@";
 "error.noAccount" = "Aucun compte Cloudflare sélectionné.";
 "error.noToken" = "Aucun jeton d'API.";

@@ -1,21 +1,21 @@
 //! UniFFI bridge between `tunnelbar-core` and the SwiftUI app.
 //!
-//! Swift sees saved Tunnels with their live state, and the Cloudflare account's named
-//! Tunnels. The core has no async runtime: process threads call `TunnelListener::changed`
-//! when a state changes; calls that reach the network (`fetch_*`) block, so Swift runs
-//! them off the main thread. The Cloudflare API token is passed in per call: Swift keeps
-//! it in the Keychain, the core never stores or logs it.
+//! Swift sees saved Tunnels with their live state, and the Cloudflare account's Tunnels. This
+//! crate only translates: records for Swift, errors for the UI, a listener for process threads.
+//! What the app does lives in `tunnelbar_core::Workspace`. The core has no async runtime: process
+//! threads call `TunnelListener::changed` when a state changes; calls that reach the network or
+//! run `kubectl` block, so Swift runs them off the main thread. The Cloudflare API token is
+//! passed in per call: Swift keeps it in a file (mode 0600), the core never stores or logs it.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 
-use tunnelbar_core::api::pick_zone;
-use tunnelbar_core::cli::{self, Cli, CliError};
+use tunnelbar_core::api::{Account, RemoteTunnel, Route};
+use tunnelbar_core::cli::CliError;
+use tunnelbar_core::entries;
+use tunnelbar_core::workspace::{self, GlobalState, Listing, RunState as CoreRunState};
 use tunnelbar_core::{
-    ApiError, Client, ClusterState, Config, ConfigError, Health, IdleTracker, InstallError,
-    Installer, K8s, Kind, KubeError, Kubectl, ProcessError, Remote, SpecError, State, Supervisor,
-    TunnelSpec, discover, idle, locate_cloudflared, locate_kubectl, manage, managed_cloudflared,
+    ApiError, ConfigError, Env, Health, InstallError, K8s, Kind, KubeError, Problem, ProcessError,
+    Remote, SpecError, TunnelSpec, Workspace, discover, idle,
 };
 
 uniffi::setup_scaffolding!();
@@ -146,6 +146,9 @@ pub struct TunnelView {
     pub url: Option<String>,
     /// Last log lines, oldest first.
     pub logs: Vec<String>,
+    /// Minutes without traffic before it is stopped (its own setting, else the app-wide one);
+    /// 0 = never.
+    pub idle_minutes: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -364,7 +367,7 @@ impl From<discover::Found> for ServiceView {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct CliStatus {
     pub installed: bool,
-    /// `cloudflared tunnel login` was done: `~/.cloudflared/cert.pem` exists.
+    /// `cloudflared tunnel login` was done: the certificate exists.
     pub logged_in: bool,
     /// What the certificate was issued for. Ids are not secrets; the token in the certificate is
     /// only read at the moment of an API call, and never shown.
@@ -372,16 +375,7 @@ pub struct CliStatus {
     pub zone_id: String,
     /// When the login happened, seconds since the epoch; 0 when unknown.
     pub since_unix: u64,
-}
-
-/// A Tunnel of the account as `cloudflared tunnel list` shows it.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct CliTunnelView {
-    pub id: String,
-    pub name: String,
-    pub created_at: String,
-    /// Live connections: 0 = nothing is running it right now.
-    pub connections: u32,
+    pub cert_path: String,
 }
 
 /// Implemented on the Swift side. Called from a process thread, never the main thread.
@@ -391,163 +385,350 @@ pub trait TunnelListener: Send + Sync {
     fn changed(&self);
 }
 
-/// What one look at a Tunnel's metrics gave.
-enum Look {
-    NotRunning,
-    /// Running, but the metrics could not be read this time.
-    Unreadable,
-    Read(idle::Reading),
+/// Error cases of the core, one for one with the messages the UI translates.
+impl From<workspace::Error> for TunnelbarError {
+    fn from(e: workspace::Error) -> Self {
+        use workspace::Error as E;
+        match e {
+            E::UnknownTunnel => Self::UnknownTunnel,
+            E::NotProtected => Self::NotProtected,
+            E::KubectlMissing => Self::KubectlMissing,
+            E::NoToken => Self::NoToken,
+            E::NoAccount => Self::NoAccount,
+            E::NotLoggedIn => Self::NotLoggedIn,
+            E::Invalid(detail) => Self::InvalidSpec { detail },
+            E::Process(e) => e.into(),
+            E::Spec(e) => e.into(),
+            E::Config(e) => e.into(),
+            E::Cli(e) => e.into(),
+            E::Api(e) => e.into(),
+            E::Kube(e) => e.into(),
+            E::Install(e) => e.into(),
+        }
+    }
 }
 
-/// Credentials for one API call. Not `Debug`: it holds a secret.
-struct Auth {
-    token: String,
-    account: String,
-    /// Known only for the login certificate, which is bound to one zone.
-    zone: Option<String>,
+impl From<CoreRunState> for RunState {
+    fn from(state: CoreRunState) -> Self {
+        match state {
+            CoreRunState::Idle => Self::Idle,
+            CoreRunState::Starting => Self::Starting,
+            CoreRunState::Running => Self::Running,
+            CoreRunState::Failed(detail) => Self::Failed { detail },
+        }
+    }
+}
+
+impl From<RunState> for CoreRunState {
+    fn from(state: RunState) -> Self {
+        match state {
+            RunState::Idle => Self::Idle,
+            RunState::Starting => Self::Starting,
+            RunState::Running => Self::Running,
+            RunState::Failed { detail } => Self::Failed(detail),
+        }
+    }
+}
+
+impl From<workspace::TunnelStatus> for TunnelView {
+    fn from(t: workspace::TunnelStatus) -> Self {
+        Self {
+            spec: t.spec.into(),
+            state: t.state.into(),
+            url: t.url,
+            logs: t.logs,
+            idle_minutes: t.idle_minutes,
+        }
+    }
+}
+
+impl From<TunnelView> for workspace::TunnelStatus {
+    fn from(t: TunnelView) -> Self {
+        Self {
+            spec: t.spec.into(),
+            state: t.state.into(),
+            url: t.url,
+            logs: t.logs,
+            idle_minutes: t.idle_minutes,
+        }
+    }
+}
+
+impl From<RemoteTunnel> for RemoteTunnelView {
+    fn from(t: RemoteTunnel) -> Self {
+        Self {
+            id: t.id,
+            name: t.name,
+            health: t.health.into(),
+            remotely_managed: t.remotely_managed,
+            created_at: t.created_at,
+        }
+    }
+}
+
+impl From<HealthView> for Health {
+    fn from(health: HealthView) -> Self {
+        match health {
+            HealthView::Healthy => Self::Healthy,
+            HealthView::Degraded => Self::Degraded,
+            HealthView::Down => Self::Down,
+            HealthView::Inactive => Self::Inactive,
+            HealthView::Unknown => Self::Unknown,
+        }
+    }
+}
+
+impl From<RemoteTunnelView> for RemoteTunnel {
+    fn from(t: RemoteTunnelView) -> Self {
+        Self {
+            id: t.id,
+            name: t.name,
+            health: t.health.into(),
+            remotely_managed: t.remotely_managed,
+            created_at: t.created_at,
+        }
+    }
+}
+
+impl From<Account> for AccountView {
+    fn from(a: Account) -> Self {
+        Self {
+            id: a.id,
+            name: a.name,
+        }
+    }
+}
+
+impl From<Route> for RouteView {
+    fn from(r: Route) -> Self {
+        Self {
+            hostname: r.hostname,
+            service: r.service,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum GlobalStateView {
+    /// No Tunnel runs.
+    Idle,
+    /// At least one runs, none failed.
+    Active,
+    /// At least one failed.
+    Error,
+}
+
+/// What the menu bar icon and the background watchers need to know about the Tunnels.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SummaryView {
+    pub global: GlobalStateView,
+    pub running: u32,
+    /// A Tunnel started from this Mac dies with the app; one in a cluster keeps running.
+    pub quit_stops_tunnels: bool,
+    /// Some running Tunnel has an idle timeout: its traffic is worth looking at.
+    pub needs_idle_watch: bool,
+    /// Some saved Tunnel runs in a cluster: its Deployment is worth re-reading.
+    pub has_cluster_tunnels: bool,
+}
+
+/// Everything one screen refresh needs, read at once.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Snapshot {
+    pub tunnels: Vec<TunnelView>,
+    pub summary: SummaryView,
+    pub account_id: String,
+    pub cloudflared_path: Option<String>,
+    /// The path typed in the settings (empty = automatic lookup).
+    pub cloudflared_setting: String,
+    /// The `cloudflared` in use is the copy this app downloaded (and can update).
+    pub cloudflared_downloaded: bool,
+    /// The app-wide idle timeout, minutes; 0 = never.
+    pub idle_minutes: u32,
+    pub cli: CliStatus,
+}
+
+impl From<workspace::CliStatus> for CliStatus {
+    fn from(s: workspace::CliStatus) -> Self {
+        Self {
+            installed: s.installed,
+            logged_in: s.logged_in,
+            account_id: s.account_id,
+            zone_id: s.zone_id,
+            since_unix: s.since_unix,
+            cert_path: s.cert_path,
+        }
+    }
+}
+
+impl From<workspace::Snapshot> for Snapshot {
+    fn from(s: workspace::Snapshot) -> Self {
+        Self {
+            tunnels: s.tunnels.into_iter().map(Into::into).collect(),
+            summary: SummaryView {
+                global: match s.summary.global {
+                    GlobalState::Idle => GlobalStateView::Idle,
+                    GlobalState::Active => GlobalStateView::Active,
+                    GlobalState::Error => GlobalStateView::Error,
+                },
+                running: s.summary.running,
+                quit_stops_tunnels: s.summary.quit_stops_tunnels,
+                needs_idle_watch: s.summary.needs_idle_watch,
+                has_cluster_tunnels: s.summary.has_cluster_tunnels,
+            },
+            account_id: s.account_id,
+            cloudflared_path: s.cloudflared_path,
+            cloudflared_setting: s.cloudflared_setting,
+            cloudflared_downloaded: s.cloudflared_downloaded,
+            idle_minutes: s.idle_minutes,
+            cli: s.cli.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RemoteKind {
+    /// No API token and no `cloudflared` login.
+    NotConfigured,
+    /// An API token that sees several accounts: `accounts` lists them, one has to be chosen.
+    NeedsAccount,
+    Api,
+    /// Through `cloudflared tunnel list`: no health or routes, only whether a connector runs.
+    ViaCli,
+}
+
+/// The Cloudflare side of the list.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RemoteListing {
+    pub kind: RemoteKind,
+    pub tunnels: Vec<RemoteTunnelView>,
+    pub accounts: Vec<AccountView>,
+}
+
+impl From<Listing> for RemoteListing {
+    fn from(listing: Listing) -> Self {
+        let (kind, tunnels, accounts) = match listing {
+            Listing::NotConfigured => (RemoteKind::NotConfigured, Vec::new(), Vec::new()),
+            Listing::NeedsAccount(a) => (RemoteKind::NeedsAccount, Vec::new(), a),
+            Listing::Api(t) => (RemoteKind::Api, t, Vec::new()),
+            Listing::ViaCli(t) => (RemoteKind::ViaCli, t, Vec::new()),
+        };
+        Self {
+            kind,
+            tunnels: tunnels.into_iter().map(Into::into).collect(),
+            accounts: accounts.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// What `save` did.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Saved {
+    pub spec: SpecView,
+    /// The edit changed what a running process was started with: it picks it up at its next start.
+    pub restart_needed: bool,
+}
+
+/// One line of the merged list. `local` and `cloud` index the arrays given to `merge_entries`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EntryView {
+    pub id: String,
+    pub local: Option<u32>,
+    pub cloud: Option<u32>,
+    /// Runs on this Mac (or in a cluster it was started in), or failed here and needs a look.
+    pub runs_here: bool,
+    /// Runs here, or Cloudflare says it is connected from somewhere.
+    pub is_live: bool,
+}
+
+/// The Tunnels saved on this Mac and the Tunnels of the Cloudflare account, matched when they are
+/// the same Tunnel: saved ones first, then the account's others.
+#[uniffi::export]
+pub fn merge_entries(tunnels: Vec<TunnelView>, clouds: Vec<RemoteTunnelView>) -> Vec<EntryView> {
+    let tunnels: Vec<workspace::TunnelStatus> = tunnels.into_iter().map(Into::into).collect();
+    let clouds: Vec<RemoteTunnel> = clouds.into_iter().map(Into::into).collect();
+    entries::merge(&tunnels, &clouds)
+        .into_iter()
+        .map(|e| EntryView {
+            id: e.id,
+            local: e.local.map(|i| i as u32),
+            cloud: e.cloud.map(|i| i as u32),
+            runs_here: e.runs_here,
+            is_live: e.is_live,
+        })
+        .collect()
+}
+
+/// What a spec is, as the core decides it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct SpecFacts {
+    /// A Named Tunnel the app created itself (it has an id and a config file).
+    pub driven: bool,
+    /// Exists in the Cloudflare account because of this app: deleting it there is part of
+    /// deleting it here.
+    pub remote_backed: bool,
+    /// `cloudflared` runs as a Deployment in a Kubernetes namespace, not on this Mac.
+    pub in_cluster: bool,
+    /// A Managed Tunnel with an Access application in front of its hostname.
+    pub protected: bool,
+    /// A Managed Tunnel that would answer anyone, and was not made public on purpose: it will not
+    /// start.
+    pub unprotected: bool,
+}
+
+#[uniffi::export]
+pub fn spec_facts(spec: SpecView) -> SpecFacts {
+    let spec: TunnelSpec = spec.into();
+    SpecFacts {
+        driven: spec.is_driven(),
+        remote_backed: spec.remote_backed(),
+        in_cluster: spec.in_cluster(),
+        protected: spec.protected_by_access(),
+        unprotected: spec.unprotected(),
+    }
+}
+
+/// What a form field is missing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SpecProblem {
+    Name,
+    Target,
+    Hostname,
+    Mails,
+}
+
+/// The first thing that stops a draft from being saved, before any round trip. `creating`: the
+/// Tunnel does not exist yet.
+#[uniffi::export]
+pub fn spec_problem(spec: SpecView, creating: bool) -> Option<SpecProblem> {
+    TunnelSpec::from(spec)
+        .first_problem(creating)
+        .map(|problem| match problem {
+            Problem::Name => SpecProblem::Name,
+            Problem::Target => SpecProblem::Target,
+            Problem::Hostname => SpecProblem::Hostname,
+            Problem::Mails => SpecProblem::Mails,
+        })
+}
+
+/// The idle timeouts a user can pick, in minutes; 0 = never.
+#[uniffi::export]
+pub fn idle_choices() -> Vec<u32> {
+    idle::CHOICES_MINUTES.to_vec()
+}
+
+/// The link that opens Cloudflare's "create API token" page with Tunnelbar's permissions ticked.
+/// The scope is chosen in the dashboard.
+#[uniffi::export]
+pub fn token_template_url() -> String {
+    tunnelbar_core::token::template_url()
 }
 
 #[derive(uniffi::Object)]
 pub struct Tunnelbar {
-    path: PathBuf,
-    config: Mutex<Config>,
-    supervisor: Mutex<Supervisor>,
-    client: Client,
-    /// Last known state of each in-cluster Tunnel, by saved id. Filled by `refresh_clusters`, so
-    /// `tunnels()` stays instant and never waits on `kubectl`.
-    clusters: Mutex<HashMap<String, ClusterState>>,
-    /// How long each running Tunnel has been without traffic.
-    idle: Mutex<IdleTracker>,
+    ws: Workspace,
 }
 
-impl Tunnelbar {
-    fn kubectl(&self) -> Result<Kubectl, TunnelbarError> {
-        locate_kubectl()
-            .map(Kubectl::new)
-            .ok_or(TunnelbarError::KubectlMissing)
-    }
-
-    /// One look at a Tunnel's traffic counters.
-    fn look(&self, spec: &TunnelSpec, kubectl: Option<&Kubectl>) -> Look {
-        if spec.in_cluster() {
-            if !matches!(self.clusters().get(&spec.id), Some(ClusterState::Running)) {
-                return Look::NotRunning;
-            }
-            return kubectl
-                .and_then(|kubectl| {
-                    let name = tunnelbar_core::k8s::resource_name(&spec.remote.tunnel_id).ok()?;
-                    idle::parse_metrics(&kubectl.metrics(&spec.k8s, &name).ok()?)
-                })
-                .map_or(Look::Unreadable, Look::Read);
-        }
-        match self.supervisor().metrics_port(&spec.id) {
-            None => Look::NotRunning,
-            Some(port) => idle::fetch_local(port).map_or(Look::Unreadable, Look::Read),
-        }
-    }
-
-    fn clusters(&self) -> MutexGuard<'_, HashMap<String, ClusterState>> {
-        self.clusters.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn set_cluster(&self, id: &str, state: ClusterState) {
-        self.clusters().insert(id.to_owned(), state);
-    }
-
-    fn config(&self) -> MutexGuard<'_, Config> {
-        self.config.lock().unwrap_or_else(|p| p.into_inner())
-    }
-
-    /// Where the `cloudflared` this app downloads lives, next to its config.
-    fn bin_dir(&self) -> PathBuf {
-        self.path
-            .parent()
-            .map_or_else(|| PathBuf::from("bin"), |p| p.join("bin"))
-    }
-
-    fn supervisor(&self) -> MutexGuard<'_, Supervisor> {
-        self.supervisor.lock().unwrap_or_else(|p| p.into_inner())
-    }
-
-    /// The `cloudflared` driver. `~/.cloudflared` is where `cloudflared` itself keeps `cert.pem`;
-    /// per-tunnel config files go next to this app's own config.
-    fn cli(&self) -> Cli {
-        let bin = locate_cloudflared(&self.config().cloudflared_path, &self.bin_dir())
-            .unwrap_or_default();
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_default();
-        let config_dir = self
-            .path
-            .parent()
-            .map(|d| d.join("tunnels"))
-            .unwrap_or_default();
-        Cli::new(bin, home.join(".cloudflared"), config_dir)
-    }
-
-    /// Where an API call gets its credentials. The token typed in the settings (kept in the
-    /// Keychain by the app) wins; without one, the login certificate's own token is used, with
-    /// the account and the single zone the certificate was issued for. That token is read from
-    /// the file at each call and never stored.
-    fn auth(&self, api_token: Option<String>) -> Result<Auth, TunnelbarError> {
-        if let Some(token) = api_token.filter(|t| !t.trim().is_empty()) {
-            let account = self.config().account_id.clone();
-            if account.is_empty() {
-                return Err(TunnelbarError::NoAccount);
-            }
-            return Ok(Auth {
-                token,
-                account,
-                zone: None,
-            });
-        }
-        let creds = self
-            .cli()
-            .cert_credentials()
-            .ok_or(TunnelbarError::NoToken)?;
-        Ok(Auth {
-            token: creds.api_token().to_owned(),
-            account: creds.account_id.clone(),
-            zone: Some(creds.zone_id.clone()),
-        })
-    }
-
-    /// Best effort: deletes the CNAME `cloudflared tunnel route dns` created, which has no CLI
-    /// command. Only a record pointing at this very tunnel is touched.
-    fn remove_dns(&self, auth: &Auth, spec: &TunnelSpec) -> bool {
-        let content = format!("{}.cfargotunnel.com", spec.remote.tunnel_id);
-        let removed = || -> Result<bool, ApiError> {
-            let zone = match &auth.zone {
-                Some(zone) => zone.clone(),
-                None => {
-                    let zones = self.client.zones(&auth.token, &auth.account)?;
-                    match pick_zone(&spec.hostname, &zones) {
-                        Some(zone) => zone.id.clone(),
-                        None => return Ok(false),
-                    }
-                }
-            };
-            let Some(record) =
-                self.client
-                    .find_dns(&auth.token, &zone, &spec.hostname, &content)?
-            else {
-                return Ok(false);
-            };
-            self.client.delete_dns(&auth.token, &zone, &record)?;
-            Ok(true)
-        };
-        removed().unwrap_or(false)
-    }
-
-    fn find(&self, id: &str) -> Result<TunnelSpec, TunnelbarError> {
-        self.config()
-            .tunnels
-            .iter()
-            .find(|t| t.id == id)
-            .cloned()
-            .ok_or(TunnelbarError::UnknownTunnel)
-    }
-}
+type Result<T> = std::result::Result<T, TunnelbarError>;
 
 #[uniffi::export]
 impl Tunnelbar {
@@ -556,719 +737,134 @@ impl Tunnelbar {
     pub fn new(
         config_path: Option<String>,
         listener: Box<dyn TunnelListener>,
-    ) -> Result<Arc<Self>, TunnelbarError> {
-        let path = config_path.map(PathBuf::from).unwrap_or_else(default_path);
-        let config = Config::load(&path)?;
-        let bin_dir = path
-            .parent()
-            .map_or_else(|| PathBuf::from("bin"), |p| p.join("bin"));
-        let bin = locate_cloudflared(&config.cloudflared_path, &bin_dir).unwrap_or_default();
+    ) -> Result<Arc<Self>> {
+        let env = Env::system(config_path.map(Into::into));
         let listener: Arc<dyn TunnelListener> = Arc::from(listener);
-        let supervisor = Supervisor::with_notify(bin, Arc::new(move || listener.changed()));
-        Ok(Arc::new(Self {
-            path,
-            config: Mutex::new(config),
-            supervisor: Mutex::new(supervisor),
-            client: Client::new(),
-            clusters: Mutex::new(HashMap::new()),
-            idle: Mutex::new(IdleTracker::default()),
-        }))
+        let ws = Workspace::open(env, Arc::new(move || listener.changed()))?;
+        Ok(Arc::new(Self { ws }))
     }
 
-    /// Saved Tunnels, in config order, with their live state.
-    pub fn tunnels(&self) -> Vec<TunnelView> {
-        let specs = self.config().tunnels.clone();
-        let supervisor = self.supervisor();
-        specs
-            .into_iter()
-            .map(|spec| {
-                if spec.in_cluster() {
-                    let state = match self.clusters().get(&spec.id) {
-                        None | Some(ClusterState::NotDeployed | ClusterState::Stopped) => {
-                            RunState::Idle
-                        }
-                        Some(ClusterState::Starting) => RunState::Starting,
-                        Some(ClusterState::Running) => RunState::Running,
-                        Some(ClusterState::Failed(detail)) => RunState::Failed {
-                            detail: detail.clone(),
-                        },
-                    };
-                    let url = matches!(state, RunState::Running)
-                        .then(|| spec.public_url())
-                        .flatten();
-                    return TunnelView {
-                        spec: spec.into(),
-                        state,
-                        url,
-                        logs: Vec::new(),
-                    };
-                }
-                let status = supervisor.status(&spec.id);
-                let (state, url, logs) = match status {
-                    None => (RunState::Idle, None, Vec::new()),
-                    Some(s) => {
-                        let state = match s.state {
-                            State::Starting => RunState::Starting,
-                            State::Running => RunState::Running,
-                            State::Stopped => RunState::Idle,
-                            State::Failed(detail) => RunState::Failed { detail },
-                        };
-                        // A stopped Quick Tunnel's address is dead: do not show it.
-                        // A Managed Tunnel's address is its hostname, known in advance.
-                        let url = match state {
-                            RunState::Idle => None,
-                            RunState::Running => s.url.or_else(|| spec.public_url()),
-                            _ => s.url,
-                        };
-                        (state, url, s.logs)
-                    }
-                };
-                TunnelView {
-                    spec: spec.into(),
-                    state,
-                    url,
-                    logs,
-                }
-            })
-            .collect()
+    /// Saved Tunnels with their live state, the settings, and what `cloudflared` can do.
+    pub fn snapshot(&self) -> Snapshot {
+        self.ws.snapshot().into()
     }
 
-    pub fn cloudflared_path(&self) -> Option<String> {
-        let configured = self.config().cloudflared_path.clone();
-        locate_cloudflared(&configured, &self.bin_dir()).map(|p| p.display().to_string())
+    /// Saves a Tunnel, new or edited, whatever its kind: the core normalizes the draft and does
+    /// what the kind needs (a Managed Tunnel is created in Cloudflare, a driven Named Tunnel
+    /// through `cloudflared`). Network: blocks, call off the main thread.
+    pub fn save(&self, api_token: Option<String>, spec: SpecView) -> Result<Saved> {
+        let saved = self.ws.save(api_token.as_deref(), spec.into())?;
+        Ok(Saved {
+            spec: saved.spec.into(),
+            restart_needed: saved.restart_needed,
+        })
     }
 
-    /// The `cloudflared` in use is the copy this app downloaded (and can update).
-    pub fn cloudflared_is_downloaded(&self) -> bool {
-        let configured = self.config().cloudflared_path.clone();
-        locate_cloudflared(&configured, &self.bin_dir())
-            .is_some_and(|p| p == managed_cloudflared(&self.bin_dir()))
+    /// `api_token` is only used by Managed Tunnels. Network: blocks, call off the main thread.
+    pub fn start(&self, id: String, api_token: Option<String>) -> Result<()> {
+        Ok(self.ws.start(&id, api_token.as_deref())?)
     }
 
-    /// The link that opens Cloudflare's "create API token" page with Tunnelbar's permissions
-    /// ticked. The scope is chosen in the dashboard.
-    pub fn token_template_url(&self) -> String {
-        tunnelbar_core::token::template_url()
+    /// Stops a Tunnel; one in a cluster is scaled to zero (blocks on `kubectl`: off the main
+    /// thread).
+    pub fn stop(&self, id: String) -> Result<()> {
+        Ok(self.ws.stop(&id)?)
     }
 
-    /// Downloads the latest `cloudflared` from Cloudflare's GitHub release, checks it and keeps it
-    /// next to this app's config. Returns its version line. Network: call off the main thread.
-    pub fn install_cloudflared(&self) -> Result<String, TunnelbarError> {
-        let dir = self.bin_dir();
-        let version = Installer::official()?.install(&dir)?;
-        let configured = self.config().cloudflared_path.clone();
-        let bin = locate_cloudflared(&configured, &dir).unwrap_or_default();
-        self.supervisor().set_binary(bin);
-        Ok(version)
+    /// Removes the saved Tunnel from this app only. A Managed Tunnel stays in Cloudflare.
+    pub fn forget(&self, id: String) -> Result<()> {
+        Ok(self.ws.forget(&id)?)
     }
 
-    pub fn account_id(&self) -> String {
-        self.config().account_id.clone()
-    }
-
-    /// Quick and Named Tunnels. A Managed Tunnel is created with `create_managed`.
-    pub fn save(&self, spec: SpecView) -> Result<(), TunnelbarError> {
-        if spec.kind == KindView::Managed {
-            return Err(TunnelbarError::InvalidSpec {
-                detail: "a managed tunnel is created with create_managed".into(),
-            });
-        }
-        if spec.kind == KindView::Named && !spec.tunnel_id.is_empty() {
-            return Err(TunnelbarError::InvalidSpec {
-                detail: "a driven named tunnel is created with create_named".into(),
-            });
-        }
-        let mut config = self.config();
-        let mut next = config.clone();
-        next.upsert(spec.into())?;
-        next.save(&self.path)?;
-        *config = next;
-        Ok(())
-    }
-
-    /// Removes the saved Tunnel from this app only. A Managed Tunnel stays in Cloudflare:
-    /// use `delete_managed` to delete it there too.
-    pub fn delete(&self, id: String) -> Result<(), TunnelbarError> {
-        self.supervisor().stop(&id);
-        let mut config = self.config();
-        let mut next = config.clone();
-        if next.remove(&id) {
-            next.save(&self.path)?;
-            *config = next;
-        }
-        drop(config);
-        self.supervisor().forget(&id);
-        Ok(())
-    }
-
-    /// `api_token` is only used by Managed Tunnels, to fetch the token `cloudflared` runs with
-    /// (network: blocks, call off the main thread). That token goes to the process through its
-    /// environment and is never stored.
-    pub fn start(&self, id: String, api_token: Option<String>) -> Result<(), TunnelbarError> {
-        let spec = self.find(&id)?;
-        // A new run gets its whole idle timeout, whatever the previous one had counted.
-        self.idle
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .forget(&id);
-        if spec.kind != Kind::Managed {
-            self.supervisor().start(&spec)?;
-            return Ok(());
-        }
-        // A public hostname with nothing in front of it never starts by accident.
-        if spec.unprotected() {
-            return Err(TunnelbarError::NotProtected);
-        }
-        let auth = self.auth(api_token)?;
-        let r = &spec.remote;
-        let run_token = self
-            .client
-            .run_token(&auth.token, &r.account_id, &r.tunnel_id)?;
-        if spec.in_cluster() {
-            // The token goes into a Secret in the namespace, through kubectl's standard input.
-            let name = tunnelbar_core::k8s::resource_name(&r.tunnel_id)?;
-            self.kubectl()?.apply(&spec.k8s, &name, &run_token, 1)?;
-            self.set_cluster(&id, ClusterState::Starting);
-            return Ok(());
-        }
-        self.supervisor()
-            .start_with_env(&spec, &[("TUNNEL_TOKEN", run_token.as_str())])?;
-        Ok(())
-    }
-
-    pub fn stop(&self, id: String) {
-        self.supervisor().stop(&id);
-    }
-
-    /// Stops an in-cluster Tunnel: scales its Deployment to zero. The Deployment and its Secret
-    /// stay, so starting again is instant. Network: blocks, call off the main thread.
-    pub fn stop_in_cluster(&self, id: String) -> Result<(), TunnelbarError> {
-        let spec = self.find(&id)?;
-        let name = tunnelbar_core::k8s::resource_name(&spec.remote.tunnel_id)?;
-        match self.kubectl()?.scale(&spec.k8s, &name, 0) {
-            Ok(()) => {}
-            // Never deployed: already stopped.
-            Err(KubeError::Failed(m)) if m.contains("NotFound") || m.contains("not found") => {}
-            Err(e) => return Err(e.into()),
-        }
-        self.set_cluster(&id, ClusterState::Stopped);
-        Ok(())
-    }
-
-    /// Re-reads what each in-cluster Tunnel's Deployment is doing. Returns whether anything
-    /// changed, so Swift reloads only then. Network: blocks, call off the main thread.
-    pub fn refresh_clusters(&self) -> bool {
-        let specs: Vec<TunnelSpec> = self
-            .config()
-            .tunnels
-            .iter()
-            .filter(|s| s.in_cluster())
-            .cloned()
-            .collect();
-        let Ok(kubectl) = self.kubectl() else {
-            return false;
-        };
-        let mut changed = false;
-        for spec in specs {
-            let state = tunnelbar_core::k8s::resource_name(&spec.remote.tunnel_id)
-                .and_then(|name| kubectl.state(&spec.k8s, &name))
-                .unwrap_or_else(|e| ClusterState::Failed(e.to_string()));
-            if self.clusters().insert(spec.id.clone(), state.clone()) != Some(state) {
-                changed = true;
-            }
-        }
-        changed
-    }
-
-    /// The last lines the in-cluster pod wrote. Network: blocks, call off the main thread.
-    pub fn cluster_logs(&self, id: String) -> Vec<String> {
-        let Ok(spec) = self.find(&id) else {
-            return Vec::new();
-        };
-        let Ok(name) = tunnelbar_core::k8s::resource_name(&spec.remote.tunnel_id) else {
-            return Vec::new();
-        };
-        self.kubectl()
-            .and_then(|k| k.logs(&spec.k8s, &name, 200).map_err(Into::into))
-            .unwrap_or_default()
-    }
-
-    /// The domain new subdomains go under. Taken from the saved Domain tunnels first (they share
-    /// one), otherwise asked to Cloudflare: the zone of the cloudflared login, or the only zone of
-    /// the account when a settings token is used. Empty when unknown.
+    /// Deletes what the app created in Cloudflare for this Tunnel, then the saved Tunnel. If
+    /// Cloudflare refuses, it stays saved. Returns whether its DNS record was removed too.
     /// Network: blocks, call off the main thread.
-    pub fn suggest_domain(&self, api_token: Option<String>) -> String {
-        let mut counts: Vec<(String, usize)> = Vec::new();
-        for spec in self
-            .config()
-            .tunnels
-            .iter()
-            .filter(|s| s.kind == Kind::Managed)
-        {
-            if let Some((_, domain)) = spec.hostname.split_once('.') {
-                match counts.iter_mut().find(|(d, _)| d == domain) {
-                    Some((_, n)) => *n += 1,
-                    None => counts.push((domain.to_owned(), 1)),
-                }
-            }
-        }
-        if let Some((domain, _)) = counts.into_iter().max_by_key(|(_, n)| *n) {
-            return domain;
-        }
-        let Ok(auth) = self.auth(api_token) else {
-            return String::new();
-        };
-        match &auth.zone {
-            Some(zone) => self.client.zone_name(&auth.token, zone).unwrap_or_default(),
-            None => match self.client.zones(&auth.token, &auth.account) {
-                Ok(zones) if zones.len() == 1 => zones[0].name.clone(),
-                _ => String::new(),
-            },
-        }
-    }
-
-    /// Docker (Compose) containers publishing a port on this Mac and Kubernetes Services of the
-    /// current context, each with a suggested name and subdomain under `base_domain`. Both
-    /// lookups run at once and give up after a few seconds. Call off the main thread.
-    pub fn detect_services(&self, base_domain: String) -> Vec<ServiceView> {
-        let (docker, kube) = std::thread::scope(|scope| {
-            let docker = scope.spawn(|| {
-                discover::locate_docker()
-                    .map(|bin| discover::detect_docker(&bin))
-                    .unwrap_or_default()
-            });
-            let kube = scope.spawn(|| {
-                locate_kubectl()
-                    .map(|bin| discover::detect_kubernetes(Kubectl::new(bin)))
-                    .unwrap_or_default()
-            });
-            (
-                docker.join().unwrap_or_default(),
-                kube.join().unwrap_or_default(),
-            )
-        });
-        let mut found: Vec<discover::Found> = docker.into_iter().chain(kube).collect();
-        let existing = self.config().tunnels.clone();
-        discover::suggest(&mut found, &existing, &base_domain);
-        found.into_iter().map(Into::into).collect()
-    }
-
-    /// Minutes without traffic after which a running Tunnel is stopped; 0 = never.
-    pub fn idle_timeout_minutes(&self) -> u32 {
-        self.config().idle_minutes
-    }
-
-    pub fn set_idle_timeout_minutes(&self, minutes: u32) -> Result<(), TunnelbarError> {
-        let mut config = self.config();
-        let mut next = config.clone();
-        next.idle_minutes = minutes;
-        next.save(&self.path)?;
-        *config = next;
-        drop(config);
-        // A new limit starts counting from now.
-        self.idle.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        Ok(())
-    }
-
-    /// Looks at the traffic of every running Tunnel and stops the ones that carried none for the
-    /// whole idle timeout. Returns the names of the Tunnels it stopped. Call it every half minute
-    /// or so. Network (it asks the cluster for pod metrics): call off the main thread.
-    pub fn enforce_idle_timeout(&self) -> Vec<String> {
-        let (default_minutes, specs) = {
-            let config = self.config();
-            (config.idle_minutes, config.tunnels.clone())
-        };
-        let mut tracker = self.idle.lock().unwrap_or_else(|e| e.into_inner());
-        let kubectl = locate_kubectl()
-            .map(|bin| Kubectl::new(bin).with_timeout(std::time::Duration::from_secs(6)));
-        let mut stopped = Vec::new();
-        for spec in specs {
-            // The tunnel's own timeout, else the app-wide one; none = this tunnel never idles out.
-            let Some(limit) = spec.idle_limit(default_minutes) else {
-                tracker.forget(&spec.id);
-                continue;
-            };
-            let reading = match self.look(&spec, kubectl.as_ref()) {
-                Look::NotRunning => {
-                    tracker.forget(&spec.id);
-                    continue;
-                }
-                // A reading that could not be taken is never a reason to stop: no guessing.
-                Look::Unreadable => continue,
-                Look::Read(reading) => reading,
-            };
-            if tracker.observe(&spec.id, reading, std::time::Instant::now()) >= limit {
-                tracker.forget(&spec.id);
-                // Release the tracker while the (slow) stop runs.
-                drop(tracker);
-                if spec.in_cluster() {
-                    let _ = self.stop_in_cluster(spec.id.clone());
-                } else {
-                    self.supervisor().stop(&spec.id);
-                }
-                stopped.push(spec.name.clone());
-                tracker = self.idle.lock().unwrap_or_else(|e| e.into_inner());
-            }
-        }
-        stopped
-    }
-
-    /// Sets (or, with `None`, clears) the idle timeout of one saved tunnel. Local: no network.
-    pub fn set_tunnel_idle(&self, id: String, minutes: Option<u32>) -> Result<(), TunnelbarError> {
-        let mut spec = self.find(&id)?;
-        spec.idle_minutes = minutes;
-        let mut config = self.config();
-        let mut next = config.clone();
-        next.upsert(spec)?;
-        next.save(&self.path)?;
-        *config = next;
-        drop(config);
-        // A new limit starts counting from now.
-        self.idle
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .forget(&id);
-        Ok(())
-    }
-
-    pub fn kubectl_installed(&self) -> bool {
-        locate_kubectl().is_some()
-    }
-
-    /// kubeconfig contexts. Network-free but runs a process: call off the main thread.
-    pub fn kube_contexts(&self) -> Result<Vec<String>, TunnelbarError> {
-        Ok(self.kubectl()?.contexts()?)
-    }
-
-    /// Namespaces of a cluster (empty context = the current one). Network: call off the main thread.
-    pub fn kube_namespaces(&self, context: String) -> Result<Vec<String>, TunnelbarError> {
-        Ok(self.kubectl()?.namespaces(&context)?)
-    }
-
-    /// The path typed in the settings (empty = automatic lookup).
-    pub fn cloudflared_setting(&self) -> String {
-        self.config().cloudflared_path.clone()
-    }
-
-    /// Sets the `cloudflared` binary; empty = automatic lookup.
-    pub fn set_cloudflared_path(&self, path: String) -> Result<(), TunnelbarError> {
-        let mut config = self.config();
-        let mut next = config.clone();
-        next.cloudflared_path = path.trim().to_owned();
-        next.save(&self.path)?;
-        let bin = locate_cloudflared(&next.cloudflared_path, &self.bin_dir()).unwrap_or_default();
-        *config = next;
-        drop(config);
-        self.supervisor().set_binary(bin);
-        Ok(())
-    }
-
-    /// Sets the Cloudflare account whose named Tunnels are listed.
-    pub fn set_account(&self, account_id: String) -> Result<(), TunnelbarError> {
-        let mut config = self.config();
-        let mut next = config.clone();
-        next.account_id = account_id.trim().to_owned();
-        next.save(&self.path)?;
-        *config = next;
-        Ok(())
-    }
-
-    /// Creates the Tunnel in the Cloudflare account, publishes `hostname` → `service`, adds the DNS
-    /// record, then saves it. Nothing is left in Cloudflare if a step fails.
-    /// Network: blocks, call off the main thread.
-    pub fn create_managed(
-        &self,
-        api_token: Option<String>,
-        spec: SpecView,
-    ) -> Result<SpecView, TunnelbarError> {
-        let mut spec: TunnelSpec = spec.into();
-        spec.kind = Kind::Managed;
-        spec.allowed_mail = clean_mails(spec.allowed_mail);
-        spec.public = spec.public && spec.allowed_mail.is_empty();
-        spec.hostname = spec.hostname.trim().to_lowercase();
-        spec.validate()?;
-        spec.check_access()?;
-        let auth = self.auth(api_token)?;
-        let created = manage::create(
-            &self.client,
-            &auth.token,
-            &auth.account,
-            auth.zone.as_deref(),
-            &spec,
-        )?;
-        let mut config = self.config();
-        let mut next = config.clone();
-        let saved = next
-            .upsert(created.clone())
-            .and_then(|()| next.save(&self.path));
-        if let Err(e) = saved {
-            // The Tunnel exists in Cloudflare but could not be recorded: do not leave it orphaned.
-            drop(config);
-            let _ = manage::delete(&self.client, &auth.token, &created);
-            return Err(e.into());
-        }
-        *config = next;
-        Ok(created.into())
-    }
-
-    /// Sets who may open a Managed Tunnel's hostname: creates the Cloudflare Access application
-    /// that lets only `mails` in, or updates it. No emails plus `public` removes the protection;
-    /// no emails and not `public` is refused, so a tunnel is never left open by omission.
-    /// Network: blocks, call off the main thread.
-    pub fn protect_managed(
-        &self,
-        api_token: Option<String>,
-        id: String,
-        mails: Vec<String>,
-        public: bool,
-    ) -> Result<SpecView, TunnelbarError> {
-        let mut spec = self.find(&id)?;
-        if spec.kind != Kind::Managed {
-            return Err(TunnelbarError::UnknownTunnel);
-        }
-        spec.allowed_mail = clean_mails(mails);
-        spec.public = public && spec.allowed_mail.is_empty();
-        spec.validate()?;
-        spec.check_access()?;
-        let auth = self.auth(api_token)?;
-        spec.remote.access_app_id =
-            manage::protect(&self.client, &auth.token, &spec, &spec.allowed_mail)?;
-        let mut config = self.config();
-        let mut next = config.clone();
-        next.upsert(spec.clone())?;
-        next.save(&self.path)?;
-        *config = next;
-        Ok(spec.into())
-    }
-
-    /// Points a Managed Tunnel's hostname at another local service.
-    /// Network: blocks, call off the main thread.
-    pub fn update_managed(
-        &self,
-        api_token: Option<String>,
-        id: String,
-        service: String,
-    ) -> Result<(), TunnelbarError> {
-        let mut spec = self.find(&id)?;
-        spec.target = service.trim().to_owned();
-        spec.validate()?;
-        let auth = self.auth(api_token)?;
-        manage::update_service(&self.client, &auth.token, &spec, &spec.target)?;
-        let mut config = self.config();
-        let mut next = config.clone();
-        next.upsert(spec)?;
-        next.save(&self.path)?;
-        *config = next;
-        Ok(())
-    }
-
-    /// Stops a Managed Tunnel, deletes its DNS record and the Tunnel in Cloudflare, then forgets it.
-    /// If Cloudflare refuses, the saved Tunnel is kept so the deletion can be retried.
-    /// Network: blocks, call off the main thread.
-    pub fn delete_managed(
-        &self,
-        api_token: Option<String>,
-        id: String,
-    ) -> Result<(), TunnelbarError> {
-        let spec = self.find(&id)?;
-        let auth = self.auth(api_token)?;
-        self.supervisor().stop(&id);
-        // Let the process end first: Cloudflare refuses to delete a Tunnel with live connections.
-        for _ in 0..60 {
-            let active = self
-                .supervisor()
-                .status(&id)
-                .is_some_and(|s| s.state.is_active());
-            if !active {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        if spec.in_cluster() {
-            // Before the Cloudflare side: a Deployment left running would crash-loop on a token
-            // for a Tunnel that no longer exists. If the cluster is unreachable the deletion stops
-            // here and can be retried.
-            let name = tunnelbar_core::k8s::resource_name(&spec.remote.tunnel_id)?;
-            self.kubectl()?.delete(&spec.k8s, &name)?;
-            self.clusters().remove(&id);
-        }
-        manage::delete(&self.client, &auth.token, &spec)?;
-        self.delete(id)
-    }
-
-    pub fn cli_status(&self) -> CliStatus {
-        let cli = self.cli();
-        let info = cli.login_info();
-        CliStatus {
-            installed: self.cloudflared_path().is_some(),
-            logged_in: cli.logged_in(),
-            account_id: info
-                .as_ref()
-                .map(|i| i.account_id.clone())
-                .unwrap_or_default(),
-            zone_id: info.as_ref().map(|i| i.zone_id.clone()).unwrap_or_default(),
-            since_unix: info.map_or(0, |i| i.since_unix),
-        }
-    }
-
-    /// The account's Tunnels through the login certificate (no API token needed).
-    /// Network: blocks, call off the main thread.
-    pub fn cli_tunnels(&self) -> Result<Vec<CliTunnelView>, TunnelbarError> {
-        Ok(self
-            .cli()
-            .list_tunnels()?
-            .into_iter()
-            .map(|t| CliTunnelView {
-                id: t.id,
-                name: t.name,
-                created_at: t.created_at,
-                connections: t.connections,
-            })
-            .collect())
-    }
-
-    /// Runs `cloudflared tunnel login`: the browser opens and this returns once a domain was
-    /// authorized (up to 5 minutes). Network: blocks, call off the main thread.
-    pub fn cli_login(&self) -> Result<(), TunnelbarError> {
-        Ok(self.cli().login()?)
-    }
-
-    /// Deletes `cert.pem`. Running tunnels are unaffected; creating or deleting one needs a new login.
-    pub fn cli_logout(&self) -> Result<(), TunnelbarError> {
-        Ok(self.cli().logout()?)
-    }
-
-    /// Named Tunnel, driven by the CLI: `tunnel create`, a config file, `tunnel route dns`; then saves it.
-    /// Nothing is left in Cloudflare if a step fails. Network: blocks, call off the main thread.
-    pub fn create_named(&self, spec: SpecView) -> Result<SpecView, TunnelbarError> {
-        let mut spec: TunnelSpec = spec.into();
-        spec.kind = Kind::Named;
-        spec.allowed_mail.clear();
-        spec.hostname = spec.hostname.trim().to_lowercase();
-        // Validated as a driven tunnel with a placeholder id: the real one exists after `create`.
-        let mut probe = spec.clone();
-        probe.remote.tunnel_id = "0".into();
-        probe.validate()?;
-        let cli = self.cli();
-        let created =
-            cli::create_named(&cli, spec.name.trim(), &spec.hostname, spec.target.trim())?;
-        spec.remote.tunnel_id = created.tunnel_id.clone();
-        spec.config_path = created.config_path.display().to_string();
-        let mut config = self.config();
-        let mut next = config.clone();
-        if let Err(e) = next
-            .upsert(spec.clone())
-            .and_then(|()| next.save(&self.path))
-        {
-            drop(config);
-            let _ = cli.delete_tunnel(&created.tunnel_id);
-            cli.remove_files(&created.tunnel_id);
-            return Err(e.into());
-        }
-        *config = next;
-        Ok(spec.into())
-    }
-
-    /// Rewrites a driven Named Tunnel's config for another local service. Local only: a running
-    /// tunnel picks it up at its next start.
-    pub fn update_named(&self, id: String, service: String) -> Result<(), TunnelbarError> {
-        let mut spec = self.find(&id)?;
-        spec.target = service.trim().to_owned();
-        spec.validate()?;
-        self.cli()
-            .write_config(&spec.remote.tunnel_id, &spec.hostname, &spec.target)?;
-        let mut config = self.config();
-        let mut next = config.clone();
-        next.upsert(spec)?;
-        next.save(&self.path)?;
-        *config = next;
-        Ok(())
-    }
-
-    /// Stops the tunnel, deletes it in Cloudflare (`tunnel delete -f`), removes its files, forgets it.
-    /// The DNS record has no CLI command: with an API token it is removed too. Returns whether it was.
-    /// If Cloudflare refuses, the saved tunnel is kept. Network: blocks, call off the main thread.
-    pub fn delete_named(
-        &self,
-        id: String,
-        api_token: Option<String>,
-    ) -> Result<bool, TunnelbarError> {
-        let spec = self.find(&id)?;
-        self.supervisor().stop(&id);
-        for _ in 0..60 {
-            if !self
-                .supervisor()
-                .status(&id)
-                .is_some_and(|s| s.state.is_active())
-            {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        let cli = self.cli();
-        if !cli.logged_in() {
-            return Err(TunnelbarError::NotLoggedIn);
-        }
-        // The settings token, else the login certificate's: either one can remove the record.
-        let dns_removed = self
-            .auth(api_token)
-            .is_ok_and(|auth| self.remove_dns(&auth, &spec));
-        cli.delete_tunnel(&spec.remote.tunnel_id)?;
-        cli.remove_files(&spec.remote.tunnel_id);
-        self.delete(id)?;
-        Ok(dns_removed)
+    pub fn delete_remote_backed(&self, api_token: Option<String>, id: String) -> Result<bool> {
+        Ok(self.ws.delete_remote_backed(api_token.as_deref(), &id)?)
     }
 
     /// Ends every process this app started. Call before quitting.
     pub fn shutdown(&self) {
-        self.supervisor().stop_all();
+        self.ws.shutdown();
     }
 
-    /// The accounts the settings token can see. Without one, the login certificate's own account.
-    /// Network: blocks, call off the main thread.
-    pub fn fetch_accounts(
-        &self,
-        api_token: Option<String>,
-    ) -> Result<Vec<AccountView>, TunnelbarError> {
-        if let Some(token) = api_token.filter(|t| !t.trim().is_empty()) {
-            return Ok(self
-                .client
-                .accounts(&token)?
-                .into_iter()
-                .map(|a| AccountView {
-                    id: a.id,
-                    name: a.name,
-                })
-                .collect());
-        }
-        let creds = self
-            .cli()
-            .cert_credentials()
-            .ok_or(TunnelbarError::NoToken)?;
-        Ok(vec![AccountView {
-            id: creds.account_id.clone(),
-            name: String::new(),
-        }])
+    /// Re-reads what each in-cluster Tunnel's Deployment is doing. Returns whether anything
+    /// changed. Network: blocks, call off the main thread.
+    pub fn refresh_clusters(&self) -> bool {
+        self.ws.refresh_clusters()
     }
 
+    /// The last lines the in-cluster pod wrote. Network: blocks, call off the main thread.
+    pub fn cluster_logs(&self, id: String) -> Vec<String> {
+        self.ws.cluster_logs(&id)
+    }
+
+    pub fn kubectl_installed(&self) -> bool {
+        self.ws.kubectl_installed()
+    }
+
+    /// kubeconfig contexts. Runs a process: call off the main thread.
+    pub fn kube_contexts(&self) -> Result<Vec<String>> {
+        Ok(self.ws.kube_contexts()?)
+    }
+
+    /// Namespaces of a cluster (empty context = the current one). Network: call off the main
+    /// thread.
+    pub fn kube_namespaces(&self, context: String) -> Result<Vec<String>> {
+        Ok(self.ws.kube_namespaces(&context)?)
+    }
+
+    /// The domain new subdomains go under; empty when unknown.
     /// Network: blocks, call off the main thread.
-    pub fn fetch_remote_tunnels(
-        &self,
-        api_token: Option<String>,
-    ) -> Result<Vec<RemoteTunnelView>, TunnelbarError> {
-        let auth = self.auth(api_token)?;
-        Ok(self
-            .client
-            .tunnels(&auth.token, &auth.account)?
+    pub fn suggest_domain(&self, api_token: Option<String>) -> String {
+        self.ws.suggest_domain(api_token.as_deref())
+    }
+
+    /// Docker (Compose) containers and Kubernetes Services that can be put behind a tunnel, each
+    /// with a suggested name and subdomain under `base_domain`. Call off the main thread.
+    pub fn detect_services(&self, base_domain: String) -> Vec<ServiceView> {
+        self.ws
+            .detect_services(&base_domain)
             .into_iter()
-            .map(|t| RemoteTunnelView {
-                id: t.id,
-                name: t.name,
-                health: t.health.into(),
-                remotely_managed: t.remotely_managed,
-                created_at: t.created_at,
-            })
+            .map(Into::into)
+            .collect()
+    }
+
+    /// The app-wide idle timeout; 0 = never.
+    pub fn set_idle_timeout_minutes(&self, minutes: u32) -> Result<()> {
+        Ok(self.ws.set_idle_timeout_minutes(minutes)?)
+    }
+
+    /// Stops the running Tunnels that carried no traffic for their whole idle timeout and returns
+    /// their names. Call it every half minute or so. Network: call off the main thread.
+    pub fn enforce_idle_timeout(&self) -> Vec<String> {
+        self.ws.enforce_idle_timeout()
+    }
+
+    /// An API call can be made: with the settings token (and a chosen account), or with the
+    /// `cloudflared` login.
+    pub fn credentials_ready(&self, api_token: Option<String>) -> bool {
+        self.ws.credentials_ready(api_token.as_deref())
+    }
+
+    pub fn set_account(&self, account_id: String) -> Result<()> {
+        Ok(self.ws.set_account(&account_id)?)
+    }
+
+    /// The accounts the settings token can see. Network: blocks, call off the main thread.
+    pub fn fetch_accounts(&self, api_token: Option<String>) -> Result<Vec<AccountView>> {
+        Ok(self
+            .ws
+            .fetch_accounts(api_token.as_deref())?
+            .into_iter()
+            .map(Into::into)
             .collect())
+    }
+
+    /// The account's Tunnels, with what is needed when they cannot be listed yet.
+    /// Network: blocks, call off the main thread.
+    pub fn list_remote(&self, api_token: Option<String>) -> Result<RemoteListing> {
+        Ok(self.ws.list_remote(api_token.as_deref())?.into())
     }
 
     /// Network: blocks, call off the main thread.
@@ -1276,36 +872,36 @@ impl Tunnelbar {
         &self,
         api_token: Option<String>,
         tunnel_id: String,
-    ) -> Result<Vec<RouteView>, TunnelbarError> {
-        let auth = self.auth(api_token)?;
+    ) -> Result<Vec<RouteView>> {
         Ok(self
-            .client
-            .routes(&auth.token, &auth.account, &tunnel_id)?
+            .ws
+            .fetch_routes(api_token.as_deref(), &tunnel_id)?
             .into_iter()
-            .map(|r| RouteView {
-                hostname: r.hostname,
-                service: r.service,
-            })
+            .map(Into::into)
             .collect())
     }
-}
 
-/// Trimmed, no blanks, no duplicates.
-fn clean_mails(mails: Vec<String>) -> Vec<String> {
-    let mut clean: Vec<String> = Vec::new();
-    for mail in mails.into_iter().map(|m| m.trim().to_owned()) {
-        if !mail.is_empty() && !clean.contains(&mail) {
-            clean.push(mail);
-        }
+    /// Runs `cloudflared tunnel login`: the browser opens and this returns once a domain was
+    /// authorized (up to 5 minutes). Call off the main thread.
+    pub fn cli_login(&self) -> Result<()> {
+        Ok(self.ws.cli_login()?)
     }
-    clean
-}
 
-fn default_path() -> PathBuf {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    home.join("Library/Application Support/Tunnelbar/config.toml")
+    /// Deletes `cert.pem`. Running tunnels are unaffected.
+    pub fn cli_logout(&self) -> Result<()> {
+        Ok(self.ws.cli_logout()?)
+    }
+
+    /// Sets the `cloudflared` binary; empty = automatic lookup.
+    pub fn set_cloudflared_path(&self, path: String) -> Result<()> {
+        Ok(self.ws.set_cloudflared_path(&path)?)
+    }
+
+    /// Downloads the latest `cloudflared`, checks it and keeps it next to this app's config.
+    /// Returns its version line. Network: call off the main thread.
+    pub fn install_cloudflared(&self) -> Result<String> {
+        Ok(self.ws.install_cloudflared()?)
+    }
 }
 
 #[cfg(test)]
@@ -1317,86 +913,70 @@ mod tests {
         fn changed(&self) {}
     }
 
-    /// A config holding one Managed Tunnel as saved before Access existed: no Access app, not public.
-    fn unprotected_config() -> (PathBuf, Arc<Tunnelbar>) {
-        // One directory per test: they run in parallel and each removes its own.
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("tunnelbar-ffi-{}-{n}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+    fn core_in(tag: &str) -> (std::path::PathBuf, Arc<Tunnelbar>) {
+        let dir = std::env::temp_dir().join(format!("tunnelbar-ffi-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("config.toml");
-        std::fs::write(
-            &path,
-            r#"
-[[tunnel]]
-id = "m1"
-name = "multica"
-kind = "managed"
-target = "http://localhost:13000"
-hostname = "multica.example.com"
-[tunnel.remote]
-account_id = "abc123"
-tunnel_id = "1a2b-3c"
-zone_id = "beef01"
-dns_record_id = "fe01"
-"#,
-        )
-        .unwrap();
         let core =
             Tunnelbar::new(Some(path.to_string_lossy().into_owned()), Box::new(Silent)).unwrap();
         (dir, core)
     }
 
-    #[test]
-    fn an_unprotected_managed_tunnel_never_starts() {
-        let (dir, core) = unprotected_config();
-        // No token and no network involved: the refusal comes first.
-        let result = core.start("m1".into(), Some("any-token".into()));
-        assert!(
-            matches!(result, Err(TunnelbarError::NotProtected)),
-            "{result:?}"
-        );
-        assert!(!core.tunnels()[0].spec.public);
-        let _ = std::fs::remove_dir_all(dir);
+    fn quick() -> SpecView {
+        TunnelSpec {
+            id: "q1".into(),
+            name: " web ".into(),
+            target: "http://localhost:3000".into(),
+            ..TunnelSpec::default()
+        }
+        .into()
     }
 
     #[test]
-    fn protection_needs_emails_or_an_explicit_public_choice() {
-        let (dir, core) = unprotected_config();
-        let result = core.protect_managed(
-            Some("any-token".into()),
-            "m1".into(),
-            vec!["  ".into()],
-            false,
-        );
-        assert!(
-            matches!(result, Err(TunnelbarError::InvalidSpec { .. })),
-            "{result:?}"
-        );
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn a_tunnel_can_have_its_own_idle_timeout_and_give_it_back() {
-        let (dir, core) = unprotected_config();
-        assert_eq!(core.idle_timeout_minutes(), 30);
-        assert_eq!(core.tunnels()[0].spec.idle_minutes, None);
-        core.set_tunnel_idle("m1".into(), Some(0)).unwrap();
-        assert_eq!(core.tunnels()[0].spec.idle_minutes, Some(0));
-        // It is on disk: a new core reading the same file sees it.
+    fn a_saved_tunnel_comes_back_in_the_next_snapshot_and_survives_a_restart() {
+        let (dir, core) = core_in("roundtrip");
+        let saved = core.save(None, quick()).unwrap();
+        assert_eq!(saved.spec.name, "web");
+        let snapshot = core.snapshot();
+        assert_eq!(snapshot.tunnels.len(), 1);
+        assert_eq!(snapshot.tunnels[0].state, RunState::Idle);
+        assert_eq!(snapshot.idle_minutes, 30);
         let path = dir.join("config.toml");
         let again =
             Tunnelbar::new(Some(path.to_string_lossy().into_owned()), Box::new(Silent)).unwrap();
-        assert_eq!(again.tunnels()[0].spec.idle_minutes, Some(0));
-        // The app-wide setting is separate and left alone.
-        core.set_idle_timeout_minutes(10).unwrap();
-        assert_eq!(core.tunnels()[0].spec.idle_minutes, Some(0));
-        core.set_tunnel_idle("m1".into(), None).unwrap();
-        assert_eq!(core.tunnels()[0].spec.idle_minutes, None);
-        assert!(matches!(
-            core.set_tunnel_idle("nope".into(), Some(5)),
+        assert_eq!(again.snapshot().tunnels[0].spec.name, "web");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn core_errors_reach_swift_as_the_cases_it_translates() {
+        let (dir, core) = core_in("errors");
+        assert_eq!(
+            core.start("nope".into(), None),
             Err(TunnelbarError::UnknownTunnel)
+        );
+        assert!(matches!(
+            core.save(
+                None,
+                SpecView {
+                    name: " ".into(),
+                    ..quick()
+                }
+            ),
+            Err(TunnelbarError::InvalidSpec { .. })
         ));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_rules_swift_shows_are_the_cores() {
+        let managed = SpecView {
+            kind: KindView::Managed,
+            ..quick()
+        };
+        let facts = spec_facts(managed.clone());
+        assert!(facts.remote_backed && facts.unprotected && !facts.in_cluster && !facts.driven);
+        assert_eq!(spec_problem(managed, true), Some(SpecProblem::Hostname));
+        assert_eq!(idle_choices(), [0, 5, 15, 30, 60, 120]);
     }
 }

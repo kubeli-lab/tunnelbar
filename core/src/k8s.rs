@@ -297,7 +297,7 @@ impl Kubectl {
             text
         };
         match exec::run(&self.bin, args, stdin, self.timeout) {
-            Ok(out) => Ok(redact(out)),
+            Ok(out) => Ok(redact(out.stdout)),
             Err(Failure::Spawn(e)) => Err(KubeError::Io(e)),
             Err(Failure::Timeout) => Err(KubeError::Timeout),
             Err(Failure::Exit { stdout, stderr }) => Err(KubeError::Failed(redact(tail(

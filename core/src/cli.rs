@@ -5,10 +5,10 @@
 //! `~/.cloudflared/config.yml` is never read or changed. The Cloudflare API token is not
 //! involved: `cloudflared` authenticates with the `cert.pem` that `tunnel login` stores.
 
-use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use crate::exec::{self, Failure};
 
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 const STEP_TIMEOUT: Duration = Duration::from_secs(60);
@@ -288,46 +288,14 @@ impl Cli {
         if !self.bin.is_file() {
             return Err(CliError::NotInstalled);
         }
-        let mut child = Command::new(&self.bin)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| CliError::Io(e.to_string()))?;
-        // Drain both pipes while waiting, or a chatty process fills one and blocks.
-        let drain = |pipe: Option<Box<dyn Read + Send>>| {
-            std::thread::spawn(move || {
-                let mut text = String::new();
-                if let Some(mut pipe) = pipe {
-                    let _ = pipe.read_to_string(&mut text);
-                }
-                text
-            })
-        };
-        let out = drain(child.stdout.take().map(|p| Box::new(p) as _));
-        let err = drain(child.stderr.take().map(|p| Box::new(p) as _));
-        let deadline = Instant::now() + timeout;
-        let status = loop {
-            match child.try_wait().map_err(|e| CliError::Io(e.to_string()))? {
-                Some(status) => break status,
-                None if Instant::now() >= deadline => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(CliError::Timeout);
-                }
-                None => std::thread::sleep(Duration::from_millis(50)),
+        let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        match exec::run(&self.bin, &args, None, timeout) {
+            Ok(out) => Ok(out.combined()),
+            Err(Failure::Spawn(e)) => Err(CliError::Io(e)),
+            Err(Failure::Timeout) => Err(CliError::Timeout),
+            Err(Failure::Exit { stdout, stderr }) => {
+                Err(CliError::Failed(tail(&format!("{stdout}\n{stderr}"))))
             }
-        };
-        let text = format!(
-            "{}\n{}",
-            out.join().unwrap_or_default(),
-            err.join().unwrap_or_default()
-        );
-        if status.success() {
-            Ok(text)
-        } else {
-            Err(CliError::Failed(tail(&text)))
         }
     }
 }
@@ -363,15 +331,11 @@ pub fn create_named(
     }
 }
 
-/// Path helper for callers that only need to know whether a file is still there.
-pub fn exists(path: &Path) -> bool {
-    path.is_file()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+    use std::time::Instant;
 
     const ID: &str = "11111111-2222-3333-4444-555555555555";
 
