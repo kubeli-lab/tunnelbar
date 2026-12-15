@@ -42,9 +42,11 @@ alt_lang: en
     <h2>Pour commencer</h2>
     <p class="lead">Trois étapes. Le guide détaille chacune.</p>
     <ol class="steps">
-      <li><div><strong>Compilez l'app.</strong> macOS 14 ou plus récent.
-<pre class="cmd"><code>scripts/build-app.sh
-open dist/TunnelBar.app</code></pre></div></li>
+      <li><div><strong>Installez-le avec Homebrew.</strong> Apple silicon, macOS 14 ou plus récent.
+<pre class="cmd"><code>brew tap kubeli-lab/tap
+brew trust kubeli-lab/tap
+brew install --cask kubeli-lab/tap/tunnelbar</code></pre>
+<span class="note">Ou <a href="https://github.com/kubeli-lab/tunnelbar#build">compilez-le depuis les sources</a>.</span></div></li>
       <li><div><strong>Créez un jeton d'API Cloudflare</strong> depuis les réglages. TunnelBar télécharge <code>cloudflared</code> pour vous, et celui-ci n'a besoin d'aucune connexion.</div></li>
       <li><div><strong>Créez un tunnel Domaine,</strong> indiquez les emails autorisés et activez-le. Vérifiez que votre adresse renvoie vers la page de connexion de Cloudflare.</div></li>
     </ol>

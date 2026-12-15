@@ -19,15 +19,16 @@ La [version anglaise](guide.md) est disponible.
 ## Sommaire
 
 1. [Notions](#notions)
-2. [Premier démarrage](#premier-démarrage)
-3. [Créer le jeton d'API](#créer-le-jeton-dapi)
-4. [Créer et protéger un tunnel](#créer-et-protéger-un-tunnel)
-5. [Usage courant](#usage-courant)
-6. [Arrêt automatique sans trafic](#arrêt-automatique-sans-trafic)
-7. [Kubernetes](#kubernetes)
-8. [Où sont rangées les données](#où-sont-rangées-les-données)
-9. [Dépannage](#dépannage)
-10. [Compiler depuis les sources](#compiler-depuis-les-sources)
+2. [Installation](#installation)
+3. [Premier démarrage](#premier-démarrage)
+4. [Créer le jeton d'API](#créer-le-jeton-dapi)
+5. [Créer et protéger un tunnel](#créer-et-protéger-un-tunnel)
+6. [Usage courant](#usage-courant)
+7. [Arrêt automatique sans trafic](#arrêt-automatique-sans-trafic)
+8. [Kubernetes](#kubernetes)
+9. [Où sont rangées les données](#où-sont-rangées-les-données)
+10. [Dépannage](#dépannage)
+11. [Compiler depuis les sources](#compiler-depuis-les-sources)
 
 ## Notions
 
@@ -45,9 +46,25 @@ La [version anglaise](guide.md) est disponible.
   dégradé, rouge hors ligne (aucun `cloudflared` connecté), gris jamais connecté. Un tunnel arrêté est rouge :
   c'est normal.
 
+## Installation
+
+Avec Homebrew (Apple silicon, macOS 14 ou plus récent) :
+
+```sh
+brew tap kubeli-lab/tap
+brew trust kubeli-lab/tap   # Homebrew 7 et suivants : les dépôts tiers doivent être approuvés
+brew install --cask kubeli-lab/tap/tunnelbar
+```
+
+TunnelBar est signé « ad hoc » et n'est pas notarisé par Apple. Si macOS refuse de l'ouvrir, lancez une fois
+`xattr -dr com.apple.quarantine /Applications/TunnelBar.app`. Pour mettre à jour : `brew upgrade --cask tunnelbar`.
+Pour le retirer avec ses données : `brew uninstall --zap --cask tunnelbar`, ce qui supprime aussi les réglages et
+le fichier du jeton d'API. Vous pouvez aussi [le compiler depuis les sources](#compiler-depuis-les-sources).
+
 ## Premier démarrage
 
-1. Ouvrez `dist/TunnelBar.app`. Une icône de shaker apparaît dans la barre de menus et une fenêtre s'ouvre.
+1. Ouvrez TunnelBar (depuis Applications, ou `dist/TunnelBar.app` si vous l'avez compilé). Une icône de shaker
+   apparaît dans la barre de menus et une fenêtre s'ouvre.
 2. Si `cloudflared` n'est pas installé, la fenêtre propose de le télécharger. TunnelBar récupère la version
    officielle sur GitHub, la compare aux sommes de contrôle publiées, la lance une fois avec `--version`, puis
    la garde dans `~/Library/Application Support/Tunnelbar/bin/`. Une copie installée avec Homebrew passe en

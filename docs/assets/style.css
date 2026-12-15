@@ -75,7 +75,8 @@ a:focus-visible, button:focus-visible, .tw:focus-visible { outline: 3px solid va
 .steps li { counter-increment: step; display: grid; grid-template-columns: 44px 1fr; gap: 14px; align-items: start; }
 .steps li::before { content: counter(step); display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--accent); color: #1a1205; font-weight: 800; }
 .steps li div { padding-top: 7px; }
-pre.cmd { margin: 10px 0 0; }
+pre.cmd { margin: 10px 0 8px; }
+.note { color: var(--muted); font-size: 15px; }
 
 /* Prose (guides) */
 .page { max-width: 780px; margin: 0 auto; padding: 48px 24px 80px; }

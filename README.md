@@ -29,6 +29,17 @@ Documentation: <https://kubeli-lab.github.io/tunnelbar/>, or in the repository t
   Quick tunnel targets must be `http(s)://`).
 - A Quick tunnel without an allowed email is open to anyone who has the address.
 
+## Install
+
+```sh
+brew tap kubeli-lab/tap
+brew trust kubeli-lab/tap     # Homebrew 7 and later
+brew install --cask kubeli-lab/tap/tunnelbar
+```
+
+Apple silicon, macOS 14 or later. The app is signed ad hoc and not notarized: if macOS refuses to open it, run
+`xattr -dr com.apple.quarantine /Applications/TunnelBar.app` once.
+
 ## Build
 
 ```sh
@@ -37,6 +48,15 @@ cargo test --workspace        # core tests (fake cloudflared scripts, fake HTTP 
 ```
 
 Config: `~/Library/Application Support/Tunnelbar/config.toml` (override with `TUNNELBAR_CONFIG`).
+
+## Releases
+
+Commits on `main` follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`,
+`ci:`, and `!` or a `BREAKING CHANGE:` footer for a breaking change). release-please keeps a release pull request
+open with the next version and the changelog. Merging it tags `vX.Y.Z`, builds the app on a macOS runner,
+uploads `TunnelBar-X.Y.Z.zip` to the GitHub release and, when the repository variable `HOMEBREW_TAP_ENABLED` is
+`true` and the secret `HOMEBREW_TAP_TOKEN` is set, updates the cask in `kubeli-lab/homebrew-tap`.
+The repository setting "Allow GitHub Actions to create and approve pull requests" must be on.
 
 ## Not done
 

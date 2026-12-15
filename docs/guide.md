@@ -19,15 +19,16 @@ A [French version](guide.fr.md) is available.
 ## Contents
 
 1. [Concepts](#concepts)
-2. [First start](#first-start)
-3. [Create the API token](#create-the-api-token)
-4. [Create and protect a tunnel](#create-and-protect-a-tunnel)
-5. [Everyday use](#everyday-use)
-6. [Idle timeout](#idle-timeout)
-7. [Kubernetes](#kubernetes)
-8. [Where things are stored](#where-things-are-stored)
-9. [Troubleshooting](#troubleshooting)
-10. [Build from source](#build-from-source)
+2. [Install](#install)
+3. [First start](#first-start)
+4. [Create the API token](#create-the-api-token)
+5. [Create and protect a tunnel](#create-and-protect-a-tunnel)
+6. [Everyday use](#everyday-use)
+7. [Idle timeout](#idle-timeout)
+8. [Kubernetes](#kubernetes)
+9. [Where things are stored](#where-things-are-stored)
+10. [Troubleshooting](#troubleshooting)
+11. [Build from source](#build-from-source)
 
 ## Concepts
 
@@ -44,9 +45,25 @@ A [French version](guide.fr.md) is available.
   degraded, red offline (no `cloudflared` connected), grey never connected. A stopped tunnel is red: that is
   normal.
 
+## Install
+
+With Homebrew (Apple silicon, macOS 14 or later):
+
+```sh
+brew tap kubeli-lab/tap
+brew trust kubeli-lab/tap   # Homebrew 7 and later: third-party taps must be trusted
+brew install --cask kubeli-lab/tap/tunnelbar
+```
+
+TunnelBar is signed ad hoc and not notarized by Apple. If macOS refuses to open it, run
+`xattr -dr com.apple.quarantine /Applications/TunnelBar.app` once. To update, run `brew upgrade --cask tunnelbar`.
+To remove it with its data, run `brew uninstall --zap --cask tunnelbar`: that also deletes the settings and the
+API token file. You can also [build it from source](#build-from-source).
+
 ## First start
 
-1. Open `dist/TunnelBar.app`. A shaker icon appears in the menu bar, and a window opens.
+1. Open TunnelBar (from Applications, or `dist/TunnelBar.app` when built from source). A shaker icon appears in the
+   menu bar, and a window opens.
 2. If `cloudflared` is not installed, the window offers to download it. TunnelBar fetches the official release
    from GitHub, checks it against the published checksums, runs it once with `--version`, then keeps it in
    `~/Library/Application Support/Tunnelbar/bin/`. A copy installed with Homebrew is used first if it exists.
