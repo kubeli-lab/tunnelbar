@@ -14,7 +14,7 @@ alt_lang: en
 TunnelBar lance et gère des tunnels Cloudflare depuis la barre de menus de macOS et une fenêtre. Un tunnel
 publie un service de ce Mac (ou d'un cluster Kubernetes) sur un nom de domaine public, sans ouvrir de port.
 Ce guide couvre l'installation, la configuration Cloudflare à faire une fois, l'usage courant et le dépannage.
-La version anglaise est dans [guide.md](guide.md).
+La [version anglaise](guide.md) est disponible.
 
 ## Sommaire
 

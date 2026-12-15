@@ -14,7 +14,7 @@ alt_lang: fr
 TunnelBar runs and manages Cloudflare Tunnels from the macOS menu bar and a desktop window. A tunnel
 publishes a service of this Mac (or of a Kubernetes cluster) on a public hostname, without opening a port.
 This guide covers installation, the one-time Cloudflare setup, everyday use and troubleshooting.
-A French version is in [guide.fr.md](guide.fr.md).
+A [French version](guide.fr.md) is available.
 
 ## Contents
 
