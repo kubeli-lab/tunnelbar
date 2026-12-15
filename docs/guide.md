@@ -1,6 +1,12 @@
 ---
-layout: default
+layout: guide
 title: "User guide"
+lang: en
+home: /
+guide: /guide.html
+alt: /guide.fr.html
+alt_label: Français
+alt_lang: fr
 ---
 
 # TunnelBar user guide

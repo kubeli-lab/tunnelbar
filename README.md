@@ -3,7 +3,8 @@
 macOS menu bar app and desktop window to run and manage Cloudflare Tunnels. Same architecture as Kubeport:
 a Rust core (`core/`), a UniFFI bridge (`ffi/`) and a SwiftUI app (`app/`).
 
-Documentation: [user guide](docs/guide.md) (English), [guide d'utilisation](docs/guide.fr.md) (français).
+Documentation: <https://kubeli-lab.github.io/tunnelbar/>, or in the repository the [user guide](docs/guide.md)
+(English) and the [guide d'utilisation](docs/guide.fr.md) (français).
 
 ## What it does
 

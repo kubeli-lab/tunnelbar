@@ -1,8 +1,7 @@
 title: TunnelBar
 description: Run and manage Cloudflare Tunnels from the macOS menu bar
-theme: jekyll-theme-cayman
-lang: en
-show_downloads: false
+url: https://kubeli-lab.github.io
+baseurl: /tunnelbar
 markdown: kramdown
 kramdown:
   input: GFM

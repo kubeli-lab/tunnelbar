@@ -1,0 +1,53 @@
+---
+layout: default
+title: TunnelBar
+lang: fr
+home: /fr.html
+guide: /guide.fr.html
+alt: /
+alt_label: English
+alt_lang: en
+---
+<section class="hero">
+  <div class="wrap">
+    <div>
+      <h1>Les tunnels Cloudflare, <em>en un clic</em> depuis la barre de menus.</h1>
+      <p>Publiez un service de votre Mac, ou d'un cluster Kubernetes, sur votre propre domaine sans ouvrir de port. Chaque tunnel passe derrière Cloudflare Access : seules les personnes autorisées entrent.</p>
+      <div class="cta">
+        <a class="btn primary" href="{{ '/guide.fr.html' | relative_url }}">Lire le guide</a>
+        <a class="btn ghost" href="https://github.com/kubeli-lab/tunnelbar">Voir sur GitHub</a>
+      </div>
+    </div>
+    <div class="art"><img src="{{ '/assets/icon.png' | relative_url }}" alt="Icône de TunnelBar : un shaker à cocktail avec une bouche de tunnel" width="260" height="260"></div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <h2>Ce qu'il fait</h2>
+    <p class="lead">Une petite app native. Elle crée, protège et lance vos tunnels, puis se fait discrète.</p>
+    <div class="grid">
+      <div class="card"><span class="tag">Domaine</span><h3>Votre propre adresse</h3><p>Crée le tunnel, son enregistrement DNS et une application Cloudflare Access par l'API Cloudflare.</p></div>
+      <div class="card"><span class="tag">Sûr par défaut</span><h3>Protégé, sinon pas de démarrage</h3><p>Un tunnel Domaine sans rien devant lui refuse de démarrer, sauf si vous le rendez public volontairement.</p></div>
+      <div class="card"><span class="tag">Barre de menus</span><h3>Actif ou non en un clic</h3><p>Chaque tunnel enregistré a un interrupteur dans le panneau. Un nombre à côté de l'icône indique combien tournent.</p></div>
+      <div class="card"><span class="tag">Rapide</span><h3>Adresses jetables</h3><p>Une adresse <code>trycloudflare.com</code> temporaire pour une démo, sans compte.</p></div>
+      <div class="card"><span class="tag">Inactivité</span><h3>S'arrête quand on ne s'en sert pas</h3><p>Un tunnel sans trafic s'arrête seul. Réglez le délai pour tous les tunnels ou pour un seul.</p></div>
+      <div class="card"><span class="tag">Kubernetes</span><h3>Dans un cluster</h3><p>Un tunnel Domaine peut tourner comme Deployment <code>cloudflared</code> dans un espace de noms, par <code>kubectl</code>.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <h2>Pour commencer</h2>
+    <p class="lead">Trois étapes. Le guide détaille chacune.</p>
+    <ol class="steps">
+      <li><div><strong>Compilez l'app.</strong> macOS 14 ou plus récent.
+<pre class="cmd"><code>scripts/build-app.sh
+open dist/TunnelBar.app</code></pre></div></li>
+      <li><div><strong>Créez un jeton d'API Cloudflare</strong> depuis les réglages. TunnelBar télécharge <code>cloudflared</code> pour vous, et celui-ci n'a besoin d'aucune connexion.</div></li>
+      <li><div><strong>Créez un tunnel Domaine,</strong> indiquez les emails autorisés et activez-le. Vérifiez que votre adresse renvoie vers la page de connexion de Cloudflare.</div></li>
+    </ol>
+    <p style="margin-top:28px"><a class="btn primary" href="{{ '/guide.fr.html' | relative_url }}">Ouvrir le guide d'utilisation</a></p>
+  </div>
+</section>
