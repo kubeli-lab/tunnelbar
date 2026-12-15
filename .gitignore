@@ -1,0 +1,6 @@
+/target
+/dist
+/app/.build
+/app/TunnelbarFFI.xcframework
+/app/Sources/Tunnelbar/Generated
+.DS_Store

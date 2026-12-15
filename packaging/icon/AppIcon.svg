@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Tunnelbar app icon: a cocktail shaker (the bar, where two things are mixed into one) with a tunnel mouth cut into its body. Symbol drawn on a 256-unit grid, placed in the 824 px macOS icon area of a 1024 px canvas. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#0F172A"/>
+  <g transform="translate(100 100) scale(3.21875)">
+    <path d="M104 66 Q104 36 128 36 Q152 36 152 66 Z M90 74 H166 L174 96 H82 Z" fill="#E2E8F0"/>
+    <path fill-rule="evenodd" d="M84 104 H172 L162 212 Q161 222 151 222 H105 Q95 222 94 212 Z M108 206 V162 A20 20 0 0 1 148 162 V206 Z" fill="#E2E8F0"/>
+    <path d="M108 206 V162 A20 20 0 0 1 148 162 V206 Z" fill="#F6821F"/>
+  </g>
+</svg>

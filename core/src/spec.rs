@@ -1,0 +1,495 @@
+//! What the user saves: a Tunnel to start with `cloudflared`.
+
+use serde::{Deserialize, Serialize};
+
+/// Quick Tunnel (temporary `trycloudflare.com` address), a named Tunnel whose credentials
+/// are already on this Mac, or a Managed Tunnel: created in the Cloudflare account by this
+/// app, with its public hostname, and deleted with it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    #[default]
+    Quick,
+    Named,
+    Managed,
+}
+
+/// A saved, named Tunnel.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TunnelSpec {
+    pub id: String,
+    pub name: String,
+    pub kind: Kind,
+    /// Quick and Managed: the local service to expose (`http://localhost:13000`).
+    /// Named: the tunnel name or UUID given to `cloudflared tunnel run`.
+    pub target: String,
+    /// Quick: emails allowed through `--allowed-mail` (empty = open to anyone with the URL).
+    /// Managed: who the Cloudflare Access application lets in. `me@x.fr` is one address,
+    /// `*@x.fr` (or `@x.fr`) a whole domain.
+    #[serde(default)]
+    pub allowed_mail: Vec<String>,
+    /// Managed only: deliberately served with no Access in front. Without it, a Managed Tunnel
+    /// that has no Access application does not start.
+    #[serde(default)]
+    pub public: bool,
+    /// Managed only: public hostname (`multica.example.com`).
+    #[serde(default)]
+    pub hostname: String,
+    /// Managed, and Named created by the app: what exists in Cloudflare, kept to update and
+    /// delete it. Set by the core after the creation succeeded, never typed by the user.
+    #[serde(default)]
+    pub remote: Remote,
+    /// Named created by the app: the per-tunnel `cloudflared` config file it wrote.
+    #[serde(default)]
+    pub config_path: String,
+    /// Managed only: run `cloudflared` as a Deployment in this Kubernetes namespace instead of
+    /// on this Mac. Empty namespace = on this Mac.
+    #[serde(default)]
+    pub k8s: K8s,
+    /// Minutes without traffic before this Tunnel is stopped. `None` = the app-wide timeout;
+    /// `Some(0)` = never stop this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_minutes: Option<u32>,
+}
+
+/// Where in Kubernetes a Managed Tunnel's `cloudflared` runs. Neither field is a secret.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct K8s {
+    /// kubeconfig context; empty = the current one.
+    pub context: String,
+    /// Namespace of the Deployment, next to the service it exposes. Empty = not in Kubernetes.
+    pub namespace: String,
+}
+
+/// A Kubernetes namespace: lowercase letters, digits and dashes, 63 characters at most.
+pub fn valid_namespace(ns: &str) -> bool {
+    !ns.is_empty()
+        && ns.len() <= 63
+        && !ns.starts_with('-')
+        && !ns.ends_with('-')
+        && ns
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// Cloudflare objects behind a Managed Tunnel. None of these is a secret.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Remote {
+    pub account_id: String,
+    pub tunnel_id: String,
+    pub zone_id: String,
+    pub dns_record_id: String,
+    /// The Access application protecting the hostname, empty when there is none.
+    #[serde(default)]
+    pub access_app_id: String,
+}
+
+/// Why a spec cannot be saved.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SpecError {
+    #[error("name is empty")]
+    EmptyName,
+    #[error("a name may not start with '-'")]
+    BadName,
+    #[error("target is empty")]
+    EmptyTarget,
+    #[error("a Quick Tunnel needs an http:// or https:// URL")]
+    BadQuickUrl,
+    #[error("a name or UUID may not start with '-'")]
+    BadNamedTarget,
+    #[error("invalid email filter: {0}")]
+    BadMail(String),
+    #[error("invalid hostname: {0}")]
+    BadHostname(String),
+    #[error("give at least one email to let in, or choose a public tunnel")]
+    NeedsAccess,
+    #[error("invalid Kubernetes namespace or context: {0}")]
+    BadCluster(String),
+    #[error("only a Domain tunnel can run in Kubernetes")]
+    ClusterNeedsManaged,
+}
+
+/// One email, or a whole domain as `*@x.fr` / `@x.fr`. No option-looking or blank values: it may
+/// end up on a command line (Quick) or in a Cloudflare policy (Managed).
+pub fn valid_mail(mail: &str) -> bool {
+    !mail.is_empty()
+        && !mail.starts_with('-')
+        && mail.chars().all(|c| !c.is_whitespace() && !c.is_control())
+}
+
+/// `a.b.example.com`: lowercase letters, digits, dashes and dots, at least two labels.
+pub fn valid_hostname(host: &str) -> bool {
+    let labels: Vec<&str> = host.split('.').collect();
+    host.len() <= 253
+        && labels.len() >= 2
+        && labels.iter().all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        })
+}
+
+impl TunnelSpec {
+    /// How long this Tunnel may go without traffic before it is stopped: its own setting if it
+    /// has one, else `default_minutes` (the app-wide one). `None` = never.
+    pub fn idle_limit(&self, default_minutes: u32) -> Option<std::time::Duration> {
+        match self.idle_minutes.unwrap_or(default_minutes) {
+            0 => None,
+            minutes => Some(std::time::Duration::from_secs(u64::from(minutes) * 60)),
+        }
+    }
+
+    /// Rejects what would break the `cloudflared` command line.
+    /// The spec is the only input that reaches the argument list, so it is checked here.
+    pub fn validate(&self) -> Result<(), SpecError> {
+        if self.name.trim().is_empty() {
+            return Err(SpecError::EmptyName);
+        }
+        if self.name.trim().starts_with('-') {
+            return Err(SpecError::BadName);
+        }
+        let target = self.target.trim();
+        if target.is_empty() {
+            return Err(SpecError::EmptyTarget);
+        }
+        if matches!(self.kind, Kind::Quick | Kind::Managed)
+            && !(target.starts_with("http://") || target.starts_with("https://"))
+        {
+            return Err(SpecError::BadQuickUrl);
+        }
+        if self.k8s != K8s::default() {
+            if self.kind != Kind::Managed {
+                return Err(SpecError::ClusterNeedsManaged);
+            }
+            let (ctx, ns) = (&self.k8s.context, &self.k8s.namespace);
+            // The context goes on the kubectl command line: nothing option-like or blank.
+            let ctx_ok =
+                !ctx.starts_with('-') && ctx.chars().all(|c| !c.is_whitespace() && !c.is_control());
+            if !valid_namespace(ns) || !ctx_ok {
+                return Err(SpecError::BadCluster(format!("{ctx} / {ns}")));
+            }
+        }
+        match self.kind {
+            Kind::Managed => {
+                if !valid_hostname(&self.hostname) {
+                    return Err(SpecError::BadHostname(self.hostname.clone()));
+                }
+                if let Some(bad) = self.allowed_mail.iter().find(|m| !valid_mail(m)) {
+                    return Err(SpecError::BadMail(bad.clone()));
+                }
+            }
+            Kind::Quick => {
+                if let Some(bad) = self.allowed_mail.iter().find(|m| !valid_mail(m)) {
+                    return Err(SpecError::BadMail(bad.clone()));
+                }
+            }
+            Kind::Named if self.is_driven() => {
+                if !valid_hostname(&self.hostname) {
+                    return Err(SpecError::BadHostname(self.hostname.clone()));
+                }
+                if !target.starts_with("http://") && !target.starts_with("https://") {
+                    return Err(SpecError::BadQuickUrl);
+                }
+                let id = &self.remote.tunnel_id;
+                if !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+                    || self.config_path.starts_with('-')
+                {
+                    return Err(SpecError::BadNamedTarget);
+                }
+            }
+            Kind::Named => {
+                if target.starts_with('-') || target.chars().any(char::is_whitespace) {
+                    return Err(SpecError::BadNamedTarget);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Arguments after the `cloudflared` binary.
+    pub fn args(&self) -> Vec<String> {
+        let mut args = vec!["tunnel".to_owned(), "--no-autoupdate".to_owned()];
+        match self.kind {
+            Kind::Quick => {
+                args.push("--url".to_owned());
+                args.push(self.target.trim().to_owned());
+                for mail in &self.allowed_mail {
+                    args.push("--allowed-mail".to_owned());
+                    args.push(mail.clone());
+                }
+            }
+            Kind::Named if self.is_driven() => {
+                args.push("--config".to_owned());
+                args.push(self.config_path.clone());
+                args.push("run".to_owned());
+                args.push(self.remote.tunnel_id.clone());
+            }
+            Kind::Named => {
+                args.push("run".to_owned());
+                args.push(self.target.trim().to_owned());
+            }
+            // The token comes from the TUNNEL_TOKEN environment variable, not the command line.
+            Kind::Managed => args.push("run".to_owned()),
+        }
+        args
+    }
+
+    /// A Named Tunnel the app created itself (with its hostname and config file), as opposed to
+    /// one that already existed and is only run by name.
+    pub fn is_driven(&self) -> bool {
+        self.kind == Kind::Named && !self.remote.tunnel_id.is_empty()
+    }
+
+    /// Creating or protecting a Managed Tunnel needs someone to let in, or an explicit public
+    /// choice. Not part of `validate`: a Tunnel saved before Access existed has neither, and must
+    /// still be loadable and editable (it just cannot start, see `unprotected`).
+    pub fn check_access(&self) -> Result<(), SpecError> {
+        if self.kind == Kind::Managed && self.allowed_mail.is_empty() && !self.public {
+            return Err(SpecError::NeedsAccess);
+        }
+        Ok(())
+    }
+
+    /// A Managed Tunnel whose `cloudflared` runs in a Kubernetes namespace.
+    pub fn in_cluster(&self) -> bool {
+        self.kind == Kind::Managed && !self.k8s.namespace.is_empty()
+    }
+
+    /// A Managed Tunnel that would answer anyone: no Access application and not marked public.
+    pub fn unprotected(&self) -> bool {
+        self.kind == Kind::Managed && !self.public && self.remote.access_app_id.is_empty()
+    }
+
+    /// Where a running Managed or driven Named Tunnel answers.
+    pub fn public_url(&self) -> Option<String> {
+        (self.kind == Kind::Managed || self.is_driven())
+            .then(|| format!("https://{}", self.hostname))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn quick(target: &str, mails: &[&str]) -> TunnelSpec {
+        TunnelSpec {
+            id: "a".into(),
+            name: "web".into(),
+            kind: Kind::Quick,
+            target: target.into(),
+            allowed_mail: mails.iter().map(|m| (*m).to_owned()).collect(),
+            ..TunnelSpec::default()
+        }
+    }
+
+    fn managed(mails: &[&str], public: bool) -> TunnelSpec {
+        TunnelSpec {
+            id: "m".into(),
+            name: "multica".into(),
+            kind: Kind::Managed,
+            target: "http://localhost:13000".into(),
+            hostname: "multica.example.com".into(),
+            allowed_mail: mails.iter().map(|m| (*m).to_owned()).collect(),
+            public,
+            ..TunnelSpec::default()
+        }
+    }
+
+    #[test]
+    fn a_managed_tunnel_needs_emails_or_an_explicit_public_choice() {
+        assert_eq!(
+            managed(&[], false).check_access(),
+            Err(SpecError::NeedsAccess)
+        );
+        assert_eq!(managed(&["me@x.fr"], false).check_access(), Ok(()));
+        assert_eq!(managed(&[], true).check_access(), Ok(()));
+        // A Tunnel saved before Access existed still validates, so it can be loaded and edited.
+        assert_eq!(managed(&[], false).validate(), Ok(()));
+        assert_eq!(
+            managed(&["--x"], false).validate(),
+            Err(SpecError::BadMail("--x".into()))
+        );
+    }
+
+    #[test]
+    fn a_managed_tunnel_without_an_access_app_is_unprotected_unless_public() {
+        let mut spec = managed(&["me@x.fr"], false);
+        assert!(spec.unprotected());
+        spec.remote.access_app_id = "app-1".into();
+        assert!(!spec.unprotected());
+        assert!(!managed(&[], true).unprotected());
+        assert!(!quick("http://localhost:1", &[]).unprotected());
+    }
+
+    #[test]
+    fn a_cluster_placement_is_checked() {
+        let mut spec = managed(&["me@x.fr"], false);
+        assert!(!spec.in_cluster());
+        spec.k8s = K8s {
+            context: "orbstack".into(),
+            namespace: "multica".into(),
+        };
+        assert_eq!(spec.validate(), Ok(()));
+        assert!(spec.in_cluster());
+        for bad in ["", "Bad", "-x", "a b", "x_y"] {
+            spec.k8s.namespace = bad.into();
+            assert!(spec.validate().is_err(), "{bad:?}");
+        }
+        spec.k8s = K8s {
+            context: "--token=x".into(),
+            namespace: "ok".into(),
+        };
+        assert!(matches!(spec.validate(), Err(SpecError::BadCluster(_))));
+        let mut named = quick("http://localhost:1", &[]);
+        named.k8s.namespace = "ok".into();
+        assert_eq!(named.validate(), Err(SpecError::ClusterNeedsManaged));
+    }
+
+    #[test]
+    fn quick_args_carry_url_and_each_mail() {
+        let spec = quick("http://localhost:13000", &["a@x.fr", "*@y.fr"]);
+        assert_eq!(
+            spec.args(),
+            [
+                "tunnel",
+                "--no-autoupdate",
+                "--url",
+                "http://localhost:13000",
+                "--allowed-mail",
+                "a@x.fr",
+                "--allowed-mail",
+                "*@y.fr"
+            ]
+        );
+    }
+
+    #[test]
+    fn named_args_run_the_tunnel() {
+        let spec = TunnelSpec {
+            kind: Kind::Named,
+            target: "multica".into(),
+            ..quick("", &[])
+        };
+        assert_eq!(spec.args(), ["tunnel", "--no-autoupdate", "run", "multica"]);
+    }
+
+    #[test]
+    fn rejects_flag_injection() {
+        let named = TunnelSpec {
+            kind: Kind::Named,
+            target: "--url".into(),
+            ..quick("", &[])
+        };
+        assert_eq!(named.validate(), Err(SpecError::BadNamedTarget));
+        assert_eq!(
+            quick("ftp://x", &[]).validate(),
+            Err(SpecError::BadQuickUrl)
+        );
+        assert_eq!(
+            quick("http://x", &["--token"]).validate(),
+            Err(SpecError::BadMail("--token".into()))
+        );
+        assert_eq!(
+            quick("http://x", &["a b"]).validate(),
+            Err(SpecError::BadMail("a b".into()))
+        );
+    }
+
+    #[test]
+    fn managed_runs_without_a_token_on_the_command_line() {
+        let spec = TunnelSpec {
+            kind: Kind::Managed,
+            hostname: "multica.example.com".into(),
+            public: true,
+            ..quick("http://localhost:13000", &[])
+        };
+        assert_eq!(spec.validate(), Ok(()));
+        assert_eq!(spec.args(), ["tunnel", "--no-autoupdate", "run"]);
+        assert_eq!(
+            spec.public_url().as_deref(),
+            Some("https://multica.example.com")
+        );
+    }
+
+    #[test]
+    fn a_driven_named_tunnel_runs_from_its_own_config_file() {
+        let spec = TunnelSpec {
+            kind: Kind::Named,
+            hostname: "multica.example.com".into(),
+            config_path: "/cfg/1111.yml".into(),
+            remote: Remote {
+                tunnel_id: "1111-aaaa".into(),
+                ..Remote::default()
+            },
+            ..quick("http://localhost:13000", &[])
+        };
+        assert!(spec.is_driven());
+        assert_eq!(spec.validate(), Ok(()));
+        assert_eq!(
+            spec.args(),
+            [
+                "tunnel",
+                "--no-autoupdate",
+                "--config",
+                "/cfg/1111.yml",
+                "run",
+                "1111-aaaa"
+            ]
+        );
+        assert_eq!(
+            spec.public_url().as_deref(),
+            Some("https://multica.example.com")
+        );
+    }
+
+    #[test]
+    fn managed_needs_a_real_hostname() {
+        for bad in [
+            "",
+            "localhost",
+            "-a.example.com",
+            "a..com",
+            "A.example.com",
+            "a b.com",
+            "a_b.com",
+        ] {
+            let spec = TunnelSpec {
+                kind: Kind::Managed,
+                hostname: bad.into(),
+                ..quick("http://localhost:1", &[])
+            };
+            assert_eq!(
+                spec.validate(),
+                Err(SpecError::BadHostname(bad.into())),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn accepts_a_plain_spec() {
+        assert_eq!(
+            quick("http://localhost:13000", &["a@x.fr"]).validate(),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_tunnel_setting_replaces_the_app_wide_idle_timeout() {
+        use std::time::Duration;
+        let mut spec = quick("http://localhost:1", &[]);
+        // No setting of its own: the default applies; 0 there means never.
+        assert_eq!(spec.idle_limit(30), Some(Duration::from_secs(30 * 60)));
+        assert_eq!(spec.idle_limit(0), None);
+        // Its own setting wins over the default, in both directions.
+        spec.idle_minutes = Some(5);
+        assert_eq!(spec.idle_limit(30), Some(Duration::from_secs(5 * 60)));
+        assert_eq!(spec.idle_limit(0), Some(Duration::from_secs(5 * 60)));
+        // Its own 0 means never, even when the default is a timeout.
+        spec.idle_minutes = Some(0);
+        assert_eq!(spec.idle_limit(30), None);
+    }
+}

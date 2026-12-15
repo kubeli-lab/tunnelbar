@@ -1,0 +1,14 @@
+[package]
+name = "tunnelbar-core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.22"
+libc = "0.2.191"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1"
+thiserror = "2.0.21"
+toml = "1.1.8"
+ureq = { version = "3", features = ["json"] }
