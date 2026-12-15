@@ -11,9 +11,10 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request replaces the run still going for the previous one.
+# A new push to a pull request replaces the run still going for the previous one. A title edit
+# has a group of its own: it must not cancel the checks of the code, which it skips.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event.action == 'edited' && 'title' || 'code' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
