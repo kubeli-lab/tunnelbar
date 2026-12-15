@@ -1,0 +1,45 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Checks only: nothing here writes to the repository.
+permissions:
+  contents: read
+
+# A new push to a pull request replaces the run still going for the previous one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # The Rust core and the UniFFI bridge. macOS: the core runs `tar`, `shasum` and shell scripts
+  # the way they are on a Mac, and its tests do too.
+  rust:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  # The SwiftUI app against the freshly generated bindings, and its translations.
+  app:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - run: python3 -I scripts/check-l10n.py
+      # The dev profile skips LTO: this checks that the app compiles, not the shipped binary.
+      - run: PROFILE=dev ./scripts/build-ffi.sh
+      - run: swift build --package-path app
