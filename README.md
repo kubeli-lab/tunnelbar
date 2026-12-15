@@ -55,7 +55,8 @@ Commits on `main` follow [Conventional Commits](https://www.conventionalcommits.
 `ci:`, and `!` or a `BREAKING CHANGE:` footer for a breaking change). release-please keeps a release pull request
 open with the next version and the changelog. Merging it tags `vX.Y.Z`, builds the app on a macOS runner,
 uploads `TunnelBar-X.Y.Z.zip` to the GitHub release and, when the repository variable `HOMEBREW_TAP_ENABLED` is
-`true` and the secret `HOMEBREW_TAP_TOKEN` is set, updates the cask in `kubeli-lab/homebrew-tap`.
+`true`, updates the cask in `kubeli-lab/homebrew-tap` as the `kubeli-lab-homebrew-tap` GitHub App (variable
+`HOMEBREW_TAP_CLIENT_ID`, secret `HOMEBREW_TAP_APP_KEY`).
 The repository setting "Allow GitHub Actions to create and approve pull requests" must be on.
 
 ## Not done

@@ -86,9 +86,10 @@ jobs:
           echo "$SHA256  app/$ZIP" | sha256sum --check --strict
           gh release upload "$TAG" "app/$ZIP" --clobber --repo "$GITHUB_REPOSITORY"
 
-  # Updates the cask in kubeli-lab/homebrew-tap. Off until the repository variable
-  # HOMEBREW_TAP_ENABLED is "true" and the repository secret HOMEBREW_TAP_TOKEN holds a
-  # fine-grained token limited to that tap (Contents: read and write).
+  # Updates the cask in kubeli-lab/homebrew-tap as the kubeli-lab-homebrew-tap GitHub App, installed
+  # on that repository only (Contents: read and write): repository variable HOMEBREW_TAP_CLIENT_ID,
+  # repository secret HOMEBREW_TAP_APP_KEY. Off until the repository variable
+  # HOMEBREW_TAP_ENABLED is "true".
   homebrew-tap:
     needs: [release-please, build-app, upload-app]
     if: >-
@@ -102,10 +103,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # A one-hour token, limited to the tap and to its contents.
+      - id: tap-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.HOMEBREW_TAP_CLIENT_ID }}
+          private-key: ${{ secrets.HOMEBREW_TAP_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: homebrew-tap
+          permission-contents: write
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: kubeli-lab/homebrew-tap
-          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          token: ${{ steps.tap-token.outputs.token }}
           path: tap
       - env:
           VERSION: ${{ needs.release-please.outputs.version }}
