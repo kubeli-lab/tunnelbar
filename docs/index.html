@@ -18,7 +18,7 @@ alt_lang: fr
         <a class="btn ghost" href="https://github.com/kubeli-lab/tunnelbar">View on GitHub</a>
       </div>
     </div>
-    <div class="art"><img src="{{ '/assets/icon.png' | relative_url }}" alt="TunnelBar icon: a cocktail shaker with a tunnel mouth" width="260" height="260"></div>
+    <div class="art"><img src="{{ '/assets/icon.png' | relative_url }}" alt="TunnelBar icon: a cocktail shaker with a tunnel mouth" width="260" height="260"><div id="panel-demo"></div></div>
   </div>
 </section>
 
@@ -37,16 +37,33 @@ alt_lang: fr
   </div>
 </section>
 
+<section class="section" id="visit">
+  <div class="wrap">
+    <h2>What happens to a visit</h2>
+    <p class="lead">Turn the protection off, change the visitor, then send a visit to see where it stops.</p>
+    <div id="flow-demo" class="flow"><p class="note">With protection on, a visit stops at Cloudflare unless its email is on the allow list. Your Mac never sees it.</p></div>
+  </div>
+</section>
+
 <section class="section">
   <div class="wrap">
     <h2>Get started</h2>
     <p class="lead">Three steps. The guide explains each one.</p>
     <ol class="steps">
-      <li><div><strong>Install it with Homebrew.</strong> Apple silicon, macOS 14 or later.
-<pre class="cmd"><code>brew tap kubeli-lab/tap
+      <li><div><strong>Install it.</strong> Apple silicon, macOS 14 or later.
+<div class="tabs" data-tabs>
+<div role="tablist" aria-label="Install method">
+<button type="button" role="tab" id="t-brew" aria-controls="p-brew" aria-selected="true">Homebrew</button>
+<button type="button" role="tab" id="t-src" aria-controls="p-src" aria-selected="false">From source</button>
+</div>
+<div role="tabpanel" id="p-brew" aria-labelledby="t-brew"><pre class="cmd"><code>brew tap kubeli-lab/tap
 brew trust kubeli-lab/tap
-brew install --cask kubeli-lab/tap/tunnelbar</code></pre>
-<span class="note">Or <a href="https://github.com/kubeli-lab/tunnelbar#build">build it from source</a>.</span></div></li>
+brew install --cask kubeli-lab/tap/tunnelbar</code></pre></div>
+<div role="tabpanel" id="p-src" aria-labelledby="t-src"><pre class="cmd"><code>git clone https://github.com/kubeli-lab/tunnelbar
+cd tunnelbar
+scripts/build-app.sh
+open dist/TunnelBar.app</code></pre></div>
+</div></div></li>
       <li><div><strong>Create one Cloudflare API token</strong> from the settings. TunnelBar downloads <code>cloudflared</code> for you, and it needs no login of its own.</div></li>
       <li><div><strong>Create a domain tunnel,</strong> give it the emails allowed in, and turn it on. Check that your address redirects to Cloudflare's sign-in page.</div></li>
     </ol>

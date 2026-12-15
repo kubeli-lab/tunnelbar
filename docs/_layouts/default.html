@@ -33,17 +33,6 @@
       <a href="https://github.com/kubeli-lab/tunnelbar">kubeli-lab/tunnelbar</a>
     </div>
   </footer>
-  <script>
-    // Tables come from Markdown: give each a focusable, scrollable wrapper so wide ones stay usable.
-    document.querySelectorAll('.page table').forEach(function (t) {
-      var w = document.createElement('div');
-      w.className = 'tw';
-      w.tabIndex = 0;
-      w.setAttribute('role', 'region');
-      w.setAttribute('aria-label', document.documentElement.lang === 'fr' ? 'Tableau' : 'Table');
-      t.parentNode.insertBefore(w, t);
-      w.appendChild(t);
-    });
-  </script>
+  <script src="{{ '/assets/site.js' | relative_url }}" defer></script>
 </body>
 </html>
