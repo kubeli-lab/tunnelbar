@@ -18,7 +18,7 @@
         <span>TunnelBar</span>
       </a>
       <span class="links">
-        <a href="{{ page.guide | default: '/guide.html' | relative_url }}">{% if page.lang == 'fr' %}Guide{% else %}Guide{% endif %}</a>
+        <a href="{{ page.guide | default: '/guide.html' | relative_url }}"{% if page.layout == 'guide' %} aria-current="page"{% endif %}>Guide</a>
         <a href="{{ page.alt | relative_url }}" hreflang="{{ page.alt_lang }}">{{ page.alt_label }}</a>
         <a href="https://github.com/kubeli-lab/tunnelbar">GitHub</a>
       </span>
@@ -33,5 +33,17 @@
       <a href="https://github.com/kubeli-lab/tunnelbar">kubeli-lab/tunnelbar</a>
     </div>
   </footer>
+  <script>
+    // Tables come from Markdown: give each a focusable, scrollable wrapper so wide ones stay usable.
+    document.querySelectorAll('.page table').forEach(function (t) {
+      var w = document.createElement('div');
+      w.className = 'tw';
+      w.tabIndex = 0;
+      w.setAttribute('role', 'region');
+      w.setAttribute('aria-label', document.documentElement.lang === 'fr' ? 'Tableau' : 'Table');
+      t.parentNode.insertBefore(w, t);
+      w.appendChild(t);
+    });
+  </script>
 </body>
 </html>

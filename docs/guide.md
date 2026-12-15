@@ -27,6 +27,7 @@ A [French version](guide.fr.md) is available.
 7. [Kubernetes](#kubernetes)
 8. [Where things are stored](#where-things-are-stored)
 9. [Troubleshooting](#troubleshooting)
+10. [Build from source](#build-from-source)
 
 ## Concepts
 

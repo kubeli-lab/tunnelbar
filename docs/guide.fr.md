@@ -27,6 +27,7 @@ La [version anglaise](guide.md) est disponible.
 7. [Kubernetes](#kubernetes)
 8. [Où sont rangées les données](#où-sont-rangées-les-données)
 9. [Dépannage](#dépannage)
+10. [Compiler depuis les sources](#compiler-depuis-les-sources)
 
 ## Notions
 
