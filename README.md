@@ -34,13 +34,16 @@ when nobody uses it any more.
 - **Domain tunnels.** Created in your Cloudflare account through the API, with a DNS record for the hostname
   you choose and a Cloudflare Access application in front of it. A tunnel without Access protection does not
   start unless you mark it public on purpose.
-- **Quick tunnels.** A throwaway `trycloudflare.com` address, no account needed, optionally limited to one email.
-- **Named tunnels.** Created through `cloudflared tunnel login`: no API token needed.
+- **Quick tunnels.** A throwaway `trycloudflare.com` address, no account needed, optionally limited to the
+  e-mails you allow.
+- **Existing `cloudflared` login.** If this Mac is already logged in with `cloudflared tunnel login`, TunnelBar
+  uses that certificate while no API token is saved. The settings show it and can log it out.
 - **Menu bar panel and window.** Every saved tunnel with an on/off switch, the running ones first, and a count
   next to the icon. The window shows the health Cloudflare reports, the routes and the logs.
 - **Idle timeout.** A tunnel with no traffic stops after 30 minutes by default; set it globally or per tunnel.
 - **Kubernetes.** A domain tunnel can run as a `cloudflared` Deployment in a namespace, through `kubectl`.
-- **Discovery.** Suggests tunnels for the Docker containers and Kubernetes Services it finds.
+- **Discovery.** The form lists the Docker containers, Compose services and Kubernetes Services it finds. One
+  click fills the name, the subdomain and the address.
 - **`cloudflared` included on demand.** Downloaded from the official release and verified against its checksum
   when it is not installed.
 - **English and French.**
@@ -60,12 +63,13 @@ open it, run `xattr -dr com.apple.quarantine /Applications/TunnelBar.app` once.
 
 ## Get started
 
-1. Open TunnelBar. A shaker icon appears in the menu bar and a window opens; if `cloudflared` is missing, the
-   window offers to download it.
-2. Open the settings (gear button or ⌘,) and sign in to Cloudflare with `cloudflared tunnel login`, or paste an
-   API token created with the link the app gives you.
-3. Click **+** (⌘N), choose **Domain**, then give a name, a hostname, the local service and the emails allowed in.
-4. Turn the tunnel on with its switch in the menu bar panel.
+1. Open TunnelBar. A shaker icon appears in the menu bar and a window opens. If `cloudflared` is missing, click
+   **Download cloudflared**.
+2. The window starts on the **Settings**. Click **Create the token in Cloudflare…**, paste the API token and
+   click **Save**.
+3. Click **+** (⌘N), keep **Domain**, then fill **Name**, **Public hostname**, **Local service** and
+   **Allowed e-mails**. Click **Create tunnel**.
+4. Turn the tunnel on with **Start**, or with its switch in the menu bar panel.
 
 The [user guide](docs/guide.md) walks through the Cloudflare setup, Access, Kubernetes and troubleshooting.
 
