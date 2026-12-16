@@ -21,15 +21,22 @@ impl Workspace {
 
     /// Looks at the traffic of every running Tunnel and stops the ones that carried none for the
     /// whole idle timeout. Returns the names of the Tunnels it stopped. Call it every half minute
-    /// or so. It asks the cluster for pod metrics: off the main thread.
+    /// or so. It asks the cluster for pod metrics: off the main thread. A Forward counts its own
+    /// idle time: the engine stops it, and this reports it here once.
     pub fn enforce_idle_timeout(&self) -> Vec<String> {
         self.enforce_idle_timeout_at(Instant::now())
     }
 
     pub(super) fn enforce_idle_timeout_at(&self, now: Instant) -> Vec<String> {
-        let (default_minutes, specs) = {
+        let (default_minutes, specs, all) = {
             let config = lock(&self.config);
-            (config.idle_minutes, config.tunnels.clone())
+            let local = config
+                .tunnels
+                .iter()
+                .filter(|spec| spec.kind != Kind::Forward)
+                .cloned()
+                .collect::<Vec<_>>();
+            (config.idle_minutes, local, config.tunnels.clone())
         };
         let kubectl = self
             .env
@@ -67,6 +74,12 @@ impl Workspace {
             if self.stop_spec(&spec).is_ok() {
                 lock(&self.idle).forget(&spec.id);
                 stopped.push(spec.name);
+            }
+        }
+        for id in self.forwards.take_expired() {
+            // Deleted since: the name it had is gone with it.
+            if let Some(spec) = all.iter().find(|spec| spec.id == id) {
+                stopped.push(spec.name.clone());
             }
         }
         stopped

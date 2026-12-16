@@ -11,7 +11,7 @@
 //! network or run `kubectl` block, so the UI runs them off its main thread.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::api::{Account, ApiError, RemoteTunnel, pick_zone};
@@ -19,12 +19,14 @@ use crate::cli::{self, CliError, ListedTunnel};
 use crate::config::{Config, ConfigError};
 use crate::discover;
 use crate::env::Env;
+use crate::forward::ForwardStatus;
 use crate::idle::{self, IdleTracker};
 use crate::install::{InstallError, Installer, managed_cloudflared};
 use crate::k8s::{self, ClusterState, KubeError, Kubectl};
 use crate::manage;
 use crate::process::{Notify, ProcessError, State, Supervisor};
 use crate::spec::{Kind, SpecError, TunnelSpec};
+use forwards::Forwards;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -134,7 +136,8 @@ impl Summary {
                 .any(|t| t.state.is_active() && !t.spec.in_cluster()),
             needs_idle_watch: tunnels
                 .iter()
-                .any(|t| t.state.is_active() && t.idle_minutes > 0),
+                // A Forward's idle timeout is the engine's own: nothing to watch from outside.
+                .any(|t| t.state.is_active() && t.spec.kind != Kind::Forward && t.idle_minutes > 0),
             has_cluster_tunnels: tunnels.iter().any(|t| t.spec.in_cluster()),
         }
     }
@@ -228,11 +231,18 @@ pub struct Workspace {
     clusters: Mutex<HashMap<String, ClusterState>>,
     /// How long each running Tunnel has been without traffic.
     idle: Mutex<IdleTracker>,
+    /// The Forwards: they run in this process, on a thread that starts with the first one.
+    forwards: Forwards,
 }
 
 impl Workspace {
     /// `notify` is called from a process thread whenever a state or an address changed.
     pub fn open(env: Env, notify: Notify) -> Result<Self> {
+        let forwards = Forwards::kube(Arc::clone(&notify));
+        Self::open_with(env, notify, forwards)
+    }
+
+    fn open_with(env: Env, notify: Notify, forwards: Forwards) -> Result<Self> {
         let config = Config::load(&env.config_path)?;
         let bin = env
             .cloudflared(&config.cloudflared_path)
@@ -242,8 +252,26 @@ impl Workspace {
             config: Mutex::new(config),
             clusters: Mutex::new(HashMap::new()),
             idle: Mutex::new(IdleTracker::default()),
+            forwards,
             env,
         })
+    }
+
+    /// Like `open`, with the engine's in-memory clusters instead of the real ones.
+    #[cfg(test)]
+    fn open_in_memory(
+        env: Env,
+        notify: Notify,
+        clusters: HashMap<String, crate::forward::cluster::memory::MemoryCluster>,
+        idle_minute: Duration,
+    ) -> Result<Self> {
+        let forwards = Forwards::with_connector(Arc::clone(&notify), move || {
+            crate::forward::cluster::memory::MemoryConnector {
+                clusters: clusters.clone(),
+            }
+        })
+        .with_minute(idle_minute);
+        Self::open_with(env, notify, forwards)
     }
 
     // MARK: Reading
@@ -260,7 +288,9 @@ impl Workspace {
             .into_iter()
             .map(|spec| {
                 let idle_minutes = spec.idle_minutes.unwrap_or(default_idle);
-                let (state, url, logs) = if spec.in_cluster() {
+                let (state, url, logs) = if spec.kind == Kind::Forward {
+                    forward_view(&spec, &self.forwards.status(&spec.id))
+                } else if spec.in_cluster() {
                     cluster_view(&spec, clusters.get(&spec.id))
                 } else {
                     local_view(&spec, supervisor.status(&spec.id))
@@ -322,6 +352,8 @@ impl Workspace {
         let mut next = config.clone();
         change(&mut next)?;
         next.save(&self.env.config_path)?;
+        // A Forward that was edited or deleted becomes Inactive; one that did not change runs on.
+        self.forwards.replace(&next.tunnels, next.idle_minutes);
         *config = next;
         Ok(())
     }
@@ -356,6 +388,23 @@ fn cluster_view(
     (state, url, Vec::new())
 }
 
+fn forward_view(
+    spec: &TunnelSpec,
+    status: &ForwardStatus,
+) -> (RunState, Option<String>, Vec<String>) {
+    use crate::forward::RealState;
+    if !status.active {
+        return (RunState::Idle, None, Vec::new());
+    }
+    let state = match &status.real {
+        Some(RealState::Connected { .. }) => RunState::Running,
+        Some(RealState::Error(reason)) => RunState::Failed(reason.to_string()),
+        Some(RealState::Reconnecting(_)) | None => RunState::Starting,
+    };
+    let url = format!("127.0.0.1:{}", spec.forward.local_port);
+    (state, Some(url), Vec::new())
+}
+
 fn local_view(
     spec: &TunnelSpec,
     status: Option<crate::process::Status>,
@@ -381,9 +430,12 @@ fn local_view(
 
 mod account;
 mod cluster;
+mod forwards;
 mod idle_watch;
 mod lifecycle;
 mod save;
 
+#[cfg(test)]
+mod forward_tests;
 #[cfg(test)]
 mod tests;
