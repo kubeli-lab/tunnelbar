@@ -9,6 +9,7 @@ pub mod discover;
 pub mod entries;
 pub mod env;
 mod exec;
+pub mod forward;
 mod http;
 pub mod idle;
 pub mod install;
