@@ -11,40 +11,61 @@ alt_lang: en
 
 # Guide d'utilisation de TunnelBar
 
-TunnelBar lance et gère des tunnels Cloudflare depuis la barre de menus de macOS et une fenêtre. Un tunnel
-publie un service de ce Mac (ou d'un cluster Kubernetes) sur un nom de domaine public, sans ouvrir de port.
-Ce guide couvre l'installation, la configuration Cloudflare à faire une fois, l'usage courant et le dépannage.
-La [version anglaise](guide.md) est disponible.
+Un service tourne sur `localhost:3000` et quelqu'un d'autre doit le voir. TunnelBar lui donne une adresse
+publique sur votre propre domaine, place une connexion devant, et arrête le tunnel quand plus personne ne s'en
+sert. Tout se fait depuis la barre de menus de macOS, sans ouvrir de port sur votre box.
+
+> **Pressé ?** [Un premier tunnel en cinq minutes](#un-premier-tunnel-en-cinq-minutes) est le chemin court. Le
+> reste du guide explique chaque écran, et le [Dépannage](#dépannage) liste les messages que vous pouvez croiser.
+
+Les mots en **gras** sont les libellés affichés dans l'app. La [version anglaise](guide.md) est disponible.
 
 ## Sommaire
 
-1. [Notions](#notions)
-2. [Installation](#installation)
-3. [Premier démarrage](#premier-démarrage)
-4. [Créer le jeton d'API](#créer-le-jeton-dapi)
-5. [Créer et protéger un tunnel](#créer-et-protéger-un-tunnel)
-6. [Usage courant](#usage-courant)
-7. [Arrêt automatique sans trafic](#arrêt-automatique-sans-trafic)
-8. [Kubernetes](#kubernetes)
-9. [Où sont rangées les données](#où-sont-rangées-les-données)
-10. [Dépannage](#dépannage)
-11. [Compiler depuis les sources](#compiler-depuis-les-sources)
+1. [Un premier tunnel en cinq minutes](#un-premier-tunnel-en-cinq-minutes)
+2. [Notions](#notions)
+3. [Installation](#installation)
+4. [Premier démarrage](#premier-démarrage)
+5. [Créer le jeton d'API](#créer-le-jeton-dapi)
+6. [Créer et protéger un tunnel](#créer-et-protéger-un-tunnel)
+7. [Usage courant](#usage-courant)
+8. [Arrêt automatique sans trafic](#arrêt-automatique-sans-trafic)
+9. [Kubernetes](#kubernetes)
+10. [Où sont rangées les données](#où-sont-rangées-les-données)
+11. [Dépannage](#dépannage)
+12. [Compiler depuis les sources](#compiler-depuis-les-sources)
+
+## Un premier tunnel en cinq minutes
+
+Il vous faut un compte Cloudflare avec un domaine, et un service qui répond sur ce Mac.
+
+1. Installez TunnelBar : `brew install --cask kubeli-lab/tap/tunnelbar` (détails dans
+   [Installation](#installation)).
+2. Ouvrez-le. La fenêtre s'ouvre sur les **Réglages**. Si `cloudflared` manque, cliquez sur
+   **Télécharger cloudflared**.
+3. Cliquez sur **Créer le jeton dans Cloudflare…**, réglez les [cinq permissions](#créer-le-jeton-dapi), collez
+   le jeton et cliquez sur **Enregistrer**. Attendez *Jeton valide, enregistré sur ce Mac*.
+4. Appuyez sur ⌘N. Gardez **Domaine**, puis remplissez **Nom**, **Nom d'hôte public** (`app.exemple.fr`),
+   **Service local** (`http://localhost:3000`) et **E-mails autorisés** (le vôtre).
+5. Cliquez sur **Créer le tunnel**, puis sur **Démarrer**.
+6. Ouvrez `https://app.exemple.fr`. Cloudflare demande votre e-mail et vous envoie un code à usage unique.
+   Seules les adresses que vous avez listées entrent.
+
+Pas de compte sous la main ? Choisissez **Rapide** à l'étape 4. Vous obtenez une adresse `trycloudflare.com`
+temporaire, sans rien d'autre à configurer.
 
 ## Notions
 
-- **Tunnel Domaine.** Le tunnel est créé dans votre compte Cloudflare par l'API, avec un enregistrement DNS pour
-  un nom de domaine de votre choix (`app.exemple.fr`) et une application Access devant lui. C'est le type à
-  utiliser pour tout ce qui reste en ligne. TunnelBar refuse de démarrer un tunnel Domaine sans protection
-  Access, sauf si vous le rendez public volontairement.
-- **Tunnel Rapide.** Une adresse `trycloudflare.com` jetable, créée par `cloudflared tunnel --url`. Aucun compte
-  n'est nécessaire. Quiconque a l'adresse peut l'utiliser, sauf si vous donnez un email autorisé.
-- **Cloudflare Access.** Cloudflare demande au visiteur de se connecter avec un code à usage unique envoyé à un
-  email autorisé, avant que la requête n'atteigne votre service. Il faut que Zero Trust soit activé sur le
-  compte (le plan gratuit suffit).
+- **Tunnel Domaine.** Un tunnel créé dans votre compte Cloudflare, avec un enregistrement DNS pour le nom d'hôte
+  de votre choix et une application Cloudflare Access devant lui. C'est le type à utiliser pour tout ce qui
+  reste en ligne. TunnelBar refuse de démarrer un tunnel Domaine sans protection Access, sauf si vous le rendez
+  public volontairement.
+- **Tunnel Rapide.** Une adresse `trycloudflare.com` jetable. Aucun compte n'est nécessaire. Quiconque a
+  l'adresse peut l'utiliser, sauf si vous donnez des e-mails autorisés.
+- **Cloudflare Access.** Avant qu'une requête n'atteigne votre service, Cloudflare demande au visiteur de se
+  connecter avec un code à usage unique envoyé à un e-mail autorisé. Il faut que Zero Trust soit activé sur le
+  compte. Le plan gratuit suffit.
 - **cloudflared.** Le programme qui transporte le trafic. TunnelBar peut le télécharger pour vous.
-- **Le nuage.** Dans la liste, le nuage montre la santé annoncée par Cloudflare : vert connecté, orange
-  dégradé, rouge hors ligne (aucun `cloudflared` connecté), gris jamais connecté. Un tunnel arrêté est rouge :
-  c'est normal.
 
 ## Installation
 
@@ -56,20 +77,48 @@ brew trust kubeli-lab/tap   # Homebrew 7 et suivants : les dépôts tiers doiven
 brew install --cask kubeli-lab/tap/tunnelbar
 ```
 
-TunnelBar est signé « ad hoc » et n'est pas notarisé par Apple. Si macOS refuse de l'ouvrir, lancez une fois
-`xattr -dr com.apple.quarantine /Applications/TunnelBar.app`. Pour mettre à jour : `brew upgrade --cask tunnelbar`.
-Pour le retirer avec ses données : `brew uninstall --zap --cask tunnelbar`, ce qui supprime aussi les réglages et
-le fichier du jeton d'API. Vous pouvez aussi [le compiler depuis les sources](#compiler-depuis-les-sources).
+TunnelBar est signé « ad hoc » et n'est pas notarisé par Apple. Si macOS refuse de l'ouvrir, lancez ceci une
+fois :
+
+```sh
+xattr -dr com.apple.quarantine /Applications/TunnelBar.app
+```
+
+| Pour | Lancez |
+| --- | --- |
+| Mettre à jour | `brew upgrade --cask tunnelbar` |
+| Retirer l'app, les réglages et le fichier du jeton d'API | `brew uninstall --zap --cask tunnelbar` |
+
+Vous pouvez aussi [le compiler depuis les sources](#compiler-depuis-les-sources).
 
 ## Premier démarrage
 
-1. Ouvrez TunnelBar (depuis Applications, ou `dist/TunnelBar.app` si vous l'avez compilé). Une icône de shaker
-   apparaît dans la barre de menus et une fenêtre s'ouvre.
-2. Si `cloudflared` n'est pas installé, la fenêtre propose de le télécharger. TunnelBar récupère la version
-   officielle sur GitHub, la compare aux sommes de contrôle publiées, la lance une fois avec `--version`, puis
-   la garde dans `~/Library/Application Support/Tunnelbar/bin/`. Une copie installée avec Homebrew passe en
-   premier si elle existe.
-3. Ouvrez les réglages (bouton engrenage, ou ⌘,) et ajoutez votre jeton d'API, décrit ci-dessous.
+Ouvrez TunnelBar depuis Applications. Une icône de shaker apparaît dans la barre de menus et une fenêtre
+s'ouvre. Rien n'est encore configuré : la fenêtre affiche donc directement les **Réglages**. Plus tard, vous les
+retrouvez avec le bouton engrenage ou ⌘,.
+
+Les réglages contiennent cinq choses, de haut en bas :
+
+| Section | Rôle |
+| --- | --- |
+| **Jeton d'API Cloudflare** | La seule clé dont TunnelBar a besoin. Voir [Créer le jeton d'API](#créer-le-jeton-dapi). |
+| **Compte** | Apparaît une fois le jeton enregistré. Choisissez le compte Cloudflare à utiliser si le jeton en voit plusieurs. |
+| **cloudflared** | Laissez le champ vide pour utiliser la copie installée par Homebrew, ou saisissez un autre chemin. La ligne du dessous indique *Trouvé : …* ou *Introuvable.* |
+| **Arrêter les tunnels inactifs** | Le délai de l'[arrêt automatique](#arrêt-automatique-sans-trafic). |
+| **Ouvrir à la connexion** | Lance TunnelBar avec votre session. |
+
+Si `cloudflared` est introuvable, cliquez sur **Télécharger cloudflared**, puis sur **Télécharger** pour
+confirmer. TunnelBar récupère la version officielle sur GitHub (environ 20 Mo), la compare à la somme de contrôle
+publiée, la lance une fois avec `--version`, puis la garde dans `~/Library/Application Support/Tunnelbar/bin/`.
+Une copie installée avec Homebrew passe en premier si elle existe. Pour une copie téléchargée par TunnelBar, les
+réglages affichent **Mettre à jour cloudflared**.
+
+Fermez les réglages avec **Terminé**, Échap ou le bouton engrenage.
+
+> **Déjà connecté avec `cloudflared tunnel login` ?** Les réglages affichent alors une section **Connexion
+> cloudflared existante**. TunnelBar ne se sert de ce certificat que tant qu'aucun jeton d'API n'est
+> enregistré. Ce certificat peut gérer tous les tunnels du compte : dès que votre jeton fonctionne, cliquez sur
+> **Se déconnecter**. Les tunnels en cours continuent de tourner.
 
 ## Créer le jeton d'API
 
@@ -88,102 +137,220 @@ Cloudflare avec un nom et certaines permissions déjà remplis. La page ne peut 
 | Votre domaine seulement | DNS | Edit |
 | Votre domaine seulement | Zone | Read |
 
-Dans le formulaire de Cloudflare, les permissions sont rangées par catégorie : Access et le connecteur sont sous
-*Cloudflare One / Zero Trust*, Account Settings sous *Account & Billing*, DNS et Zone sous *DNS & Zones*. Chaque
-entrée a une case *Read* et une case *Edit*. Si le formulaire n'accepte qu'une règle, mettez les cinq sous
-*Entire account*. Cela fonctionne, mais le jeton peut alors modifier le DNS de toutes les zones du compte.
+Trois points du formulaire de Cloudflare se ratent facilement :
 
-Le nom de la permission du connecteur diffère entre la documentation de Cloudflare et le tableau de bord. L'API
-de Cloudflare accepte, pour créer un tunnel, l'une de *Cloudflare One Connectors*, *Cloudflare One Connector:
-cloudflared* ou *Cloudflare Tunnel* (affichée *Argo Tunnel (Legacy)*) au niveau Edit. Prenez la plus étroite que
-vous voyez.
+- **Les catégories.** Access et le connecteur sont sous *Cloudflare One / Zero Trust*, Account Settings sous
+  *Account & Billing*, DNS et Zone sous *DNS & Zones*. Chaque entrée a une case *Read* et une case *Edit*.
+- **Le périmètre.** Avec *All domains*, les permissions de compte n'apparaissent pas. Si le formulaire n'accepte
+  qu'une règle, mettez les cinq sous *Entire account*. Cela fonctionne, mais le jeton peut alors modifier le DNS
+  de toutes les zones du compte.
+- **Le nom du connecteur.** Il diffère entre la documentation de Cloudflare et le tableau de bord. Pour créer un
+  tunnel, l'API accepte l'une de *Cloudflare One Connectors*, *Cloudflare One Connector: cloudflared* ou
+  *Cloudflare Tunnel* (affichée *Argo Tunnel (Legacy)*) au niveau Edit. Prenez la plus étroite que vous voyez.
 
-Copiez le jeton une seule fois (Cloudflare ne le réaffiche pas) et collez-le dans les réglages. TunnelBar le
-vérifie alors et affiche « Jeton valide » ou la raison pour laquelle il est inutilisable. Avec plusieurs comptes,
-choisissez celui à utiliser.
+Copiez le jeton une seule fois, car Cloudflare ne le réaffiche pas. Collez-le dans le champ **Collez le jeton**
+et cliquez sur **Enregistrer**. TunnelBar le vérifie et affiche l'une de ces deux réponses :
 
-Modifier les permissions d'un jeton existant garde sa valeur : il n'y a rien à recoller.
+- *Jeton valide, enregistré sur ce Mac* : c'est terminé.
+- *Enregistré, mais inutilisable : …*, suivi de la raison. Corrigez dans Cloudflare la permission que le message
+  nomme. Modifier un jeton garde sa valeur : il n'y a rien à recoller.
+
+**Retirer** supprime le jeton de ce Mac. Tant qu'aucun jeton n'est enregistré, les réglages rappellent la liste
+des permissions sous **Permissions nécessaires**.
 
 ### Activer Zero Trust une fois
 
-Les applications Access n'existent qu'après l'activation de Zero Trust sur le compte. Si vous voyez « Access
-n'est pas activé sur ce compte Cloudflare », ouvrez **Zero Trust** dans le tableau de bord Cloudflare, choisissez
-un nom d'équipe et le plan Free (Cloudflare peut demander une carte bancaire, sans facturation jusqu'à 50
-utilisateurs), puis réessayez. Le jeton n'est pas en cause dans ce cas.
+Les applications Access n'existent qu'après l'activation de Zero Trust sur le compte. Si vous voyez *Access
+n'est pas activé sur ce compte Cloudflare*, ouvrez **Zero Trust** dans le tableau de bord Cloudflare, choisissez
+un nom d'équipe et le plan Free, puis réessayez. Cloudflare peut demander une carte bancaire. Il ne facture rien
+jusqu'à 50 utilisateurs. Le jeton n'est pas en cause dans ce cas.
 
-Un *siège* est un email distinct qui se connecte par Access. Vous utilisez un siège par personne autorisée,
+Un *siège* est un e-mail distinct qui se connecte par Access. Vous utilisez un siège par personne autorisée,
 quel que soit le nombre d'applications qu'elle ouvre.
 
 ## Créer et protéger un tunnel
 
-1. Dans la fenêtre, cliquez sur **+** (⌘N) et choisissez **Domaine**.
-2. Donnez un nom, le nom de domaine (par exemple `app.exemple.fr`, sur une zone de votre compte) et le service
-   local visé (par exemple `http://localhost:3000`).
-3. Dans l'accès, saisissez les emails autorisés à se connecter. Ne laissez la liste vide que si le service doit
-   être public, et cochez alors *Public : pas de Cloudflare Access devant*.
-4. Enregistrez. TunnelBar crée le tunnel, l'enregistrement DNS et l'application Access dans Cloudflare.
-5. Activez-le avec son interrupteur dans le panneau de la barre de menus, ou avec Démarrer dans la fenêtre.
-6. Vérifiez la protection depuis un terminal : `curl -sI https://app.exemple.fr/` doit répondre un `302` vers
-   `cloudflareaccess.com`, jamais un `200` avec votre service.
+Cliquez sur **+** dans la barre d'outils, ou appuyez sur ⌘N. Le formulaire **Nouveau tunnel** s'ouvre avec
+**Domaine** sélectionné.
 
-TunnelBar peut détecter les services à exposer : les services Docker Compose et Kubernetes sont proposés avec un
-nom et un sous-domaine.
+### Laisser TunnelBar remplir le formulaire
 
-Un tunnel **Rapide** n'a besoin que de l'adresse locale. Son adresse publique est lue dans la sortie de
-`cloudflared` et peut être copiée ou ouverte.
+Sous **Détecté sur ce Mac**, TunnelBar liste les conteneurs Docker qui publient un port, les services Docker
+Compose et les Services Kubernetes qu'il trouve. Cliquez sur une ligne pour remplir le nom, le sous-domaine et
+l'adresse. Vous pouvez encore les modifier. Une ligne marquée *déjà exposé* a déjà un tunnel. Le bouton flèche
+relance la détection.
+
+### Remplir un tunnel Domaine
+
+| Champ | Quoi saisir |
+| --- | --- |
+| **Nom** | Le nom que vous lui donnez, par exemple `mon-application`. |
+| **Nom d'hôte public** | `app.exemple.fr`, sur une zone de votre compte. Sans `http://`, sans espace. |
+| **Où tourne cloudflared** | **Sur ce Mac**, ou **Dans Kubernetes** (voir [Kubernetes](#kubernetes)). |
+| **Service local** | L'adresse visée par le tunnel, par exemple `http://localhost:3000`. |
+| **E-mails autorisés** | Qui peut se connecter, séparés par des virgules. `*@exemple.fr` autorise tout un domaine. |
+| **Public : pas de Cloudflare Access devant** | À cocher seulement pour un service prévu pour être ouvert à tous. |
+| **Arrêt si inactif** | Gardez le défaut, ou donnez à ce tunnel son propre [délai](#arrêt-automatique-sans-trafic). |
+
+Le bouton **Créer le tunnel** reste grisé tant que le formulaire est incomplet. Une ligne au-dessus indique ce
+qui manque. Cliquez dessus : TunnelBar crée le tunnel, l'application Access et l'enregistrement DNS dans
+Cloudflare, puis affiche le nouveau tunnel.
+
+Activez-le avec **Démarrer** dans la fenêtre, ou avec son interrupteur dans le panneau de la barre de menus.
+Vérifiez ensuite la protection depuis un terminal :
+
+```sh
+curl -sI https://app.exemple.fr/
+```
+
+La réponse doit être un `302` vers `cloudflareaccess.com`, jamais un `200` avec votre service.
+
+### Remplir un tunnel Rapide
+
+Choisissez **Rapide**. Il lui faut un **Nom** et le **Service local**. Son adresse publique est lue dans la
+sortie de `cloudflared` au démarrage. Vous pouvez la copier ou l'ouvrir depuis la fenêtre.
+
+**E-mails autorisés** est ici facultatif. Sans e-mail, toute personne qui connaît l'adresse accède au service.
+
+### Modifier un tunnel plus tard
+
+Arrêtez le tunnel, puis cliquez sur **Modifier**. Les boutons sont grisés tant qu'il tourne. Pour un tunnel
+Domaine, vous pouvez changer le service local, les e-mails autorisés, le choix public et le délai d'arrêt. Son
+nom, son nom d'hôte et l'endroit où il tourne sont fixes : ils existent chez Cloudflare. Pour en changer un,
+supprimez le tunnel et créez-en un autre.
 
 ### Protéger le service lui-même
 
-Access ne garde que la porte publique. Si le service a sa propre connexion (par exemple une liste d'emails
-autorisés), gardez les deux listes cohérentes, sinon vous passez Access et le service vous refuse ensuite.
+Access ne garde que la porte publique. Si le service a sa propre connexion, par exemple sa propre liste
+d'e-mails autorisés, gardez les deux listes cohérentes. Sinon vous passez Access et le service vous refuse
+ensuite.
 
 ## Usage courant
 
+### L'icône de la barre de menus
+
+| Le shaker est | Cela veut dire |
+| --- | --- |
+| Estompé | Aucun tunnel ne tourne. |
+| Plein, avec un nombre | Ce nombre de tunnels tourne. |
+| Plein, avec un point rouge | Un tunnel a échoué. |
+
 ### Le panneau de la barre de menus
 
-Cliquez sur l'icône du shaker. Le panneau liste **tous les tunnels enregistrés**, chacun avec un interrupteur
-pour l'activer ou le désactiver. Ceux qui tournent ou ont échoué viennent en premier. Un bouton copie l'adresse
-d'un tunnel en marche. Le panneau défile au-delà d'environ neuf tunnels. Un nombre à côté de l'icône indique
-combien de tunnels tournent, et l'icône s'estompe quand aucun ne tourne. Un point rouge signale un tunnel en échec.
+Cliquez sur le shaker. Le panneau liste **tous les tunnels enregistrés**. Ceux qui tournent ou ont échoué
+viennent en premier.
+
+- L'**interrupteur** démarre ou arrête le tunnel.
+- Le **bouton de copie** apparaît quand un tunnel tourne et copie son adresse.
+- Un clic sur le **nom** ouvre ce tunnel dans la fenêtre.
+- En bas : **Ouvrir la fenêtre**, l'engrenage des réglages, et **Quitter**.
 
 Les tunnels qui n'existent que dans votre compte Cloudflare, sans configuration ici, n'apparaissent que dans la
 fenêtre.
 
 ### La fenêtre
 
-Une barre latérale range les tunnels en *Actifs*, *Arrêtés* et *Chez Cloudflare seulement*, avec un champ de
-recherche. Sélectionnez-en un pour voir son état, son adresse, les routes publiées par Cloudflare, la santé vue
-par Cloudflare et les dernières lignes du journal. Vous pouvez de là le modifier, changer qui peut se connecter,
-le démarrer, l'arrêter ou le supprimer. Supprimer un tunnel Domaine retire aussi son enregistrement DNS et son
-application Access, et demande une confirmation.
+La barre latérale range les tunnels en trois sections, sous un champ **Filtrer les tunnels** qui cherche dans
+les noms, les noms d'hôte et les adresses.
 
-Raccourcis : ⌘N nouveau tunnel, ⌘R actualiser depuis Cloudflare, ⌘, réglages. Les réglages se ferment avec
-*Terminé* ou Échap.
+| Section | Contient |
+| --- | --- |
+| **Actifs** | Les tunnels enregistrés qui tournent ici, ou que Cloudflare voit connectés depuis ailleurs. |
+| **Arrêtés** | Les autres tunnels enregistrés. |
+| **Chez Cloudflare seulement** | Les tunnels du compte que ce Mac ne connaît pas. Ils tournent ailleurs, ou viennent d'un autre outil. Vous pouvez lire leur santé et leurs routes, pas les démarrer. |
+
+Chaque ligne porte des icônes. La forme indique l'état : vous ne dépendez jamais de la couleur seule.
+
+| Icône | Signification |
+| --- | --- |
+| Cercle vide | Arrêté. |
+| Indicateur d'activité | Démarrage. |
+| Disque vert | En cours. |
+| Triangle rouge | Échec. La ligne du dessous dit pourquoi. |
+| Ordinateur portable | Enregistré sur ce Mac. Sa couleur suit le processus : gris arrêté, jaune démarrage, vert en cours, rouge échec. |
+| Carton | `cloudflared` tourne comme pod dans un cluster Kubernetes. |
+| Nuage | Existe dans votre compte Cloudflare. Sa couleur est la santé annoncée par Cloudflare : vert *en bonne santé*, orange *dégradé*, rouge *hors ligne*, gris *jamais connecté*. |
+| Minuteur | Un tunnel Rapide : il n'existe que pendant qu'il tourne. |
+
+Un tunnel Domaine arrêté a un nuage rouge. C'est normal : *hors ligne* veut dire qu'aucun `cloudflared` n'est
+connecté.
+
+Sélectionnez un tunnel pour voir son détail :
+
+- son état et son adresse, avec des boutons pour **copier l'adresse** ou l'**ouvrir dans le navigateur** ;
+- qui entre : *Protégé par Cloudflare Access : …* avec les e-mails, *Public : pas de Cloudflare Access devant*,
+  ou *Aucune protection Access : ce tunnel ne démarrera pas* avec un bouton **Protéger…** ;
+- quand il s'arrêtera faute de trafic ;
+- la santé et les routes publiées par Cloudflare ;
+- le **Journal**, avec **Copier le journal** pour le coller dans un rapport de bug.
+
+**Démarrer** et **Arrêter** sont en haut à droite. **Modifier** et **Supprimer…** sont sous les détails, et ne
+fonctionnent que sur un tunnel arrêté.
+
+### Supprimer un tunnel
+
+**Supprimer…** sur un tunnel Domaine demande ce que vous voulez dire :
+
+- **Supprimer chez Cloudflare** retire l'enregistrement DNS, l'application Access et le tunnel. C'est
+  irréversible.
+- **Retirer de la liste seulement** oublie le tunnel sur ce Mac et ne touche pas à Cloudflare. Le tunnel passe
+  alors sous **Chez Cloudflare seulement**.
+
+Un tunnel Rapide n'a rien chez Cloudflare : il ne propose que **Retirer de la liste seulement**.
+
+### Raccourcis
+
+| Touches | Action |
+| --- | --- |
+| ⌘N | Ajouter un tunnel |
+| ⌘R | Actualiser depuis Cloudflare |
+| ⌘, | Ouvrir ou fermer les réglages |
+| Échap | Fermer les réglages, ou annuler le formulaire |
+| ↩ | Créer ou enregistrer le tunnel dans le formulaire |
 
 ### Quitter
 
-Quitter l'app arrête tous les tunnels qu'elle a démarrés sur ce Mac. Les tunnels qui tournent dans un cluster
-continuent. Le bouton du panneau affiche *Quitter et arrêter les tunnels* quand quelque chose serait arrêté.
+Quitter arrête tous les tunnels que l'app a démarrés sur ce Mac. Les tunnels qui tournent dans un cluster
+continuent. Le bouton du panneau affiche **Quitter et arrêter les tunnels** quand quelque chose serait arrêté.
 Utilisez-le, ou ⌘Q, plutôt que de tuer l'app : une app tuée laisse son `cloudflared` tourner sans que personne
 le suive.
 
+Fermer la fenêtre ne quitte pas. TunnelBar reste dans la barre de menus.
+
 ## Arrêt automatique sans trafic
 
-Un tunnel sans trafic s'arrête seul après un délai : 30 minutes par défaut. Réglez un autre délai dans les
-réglages (0 n'arrête jamais un tunnel), ou par tunnel dans son formulaire, qui remplace alors le défaut pour ce
-tunnel.
+Un tunnel actif qui ne reçoit aucune requête s'arrête seul : après 30 minutes par défaut. Un tunnel oublié est
+une porte ouverte, alors TunnelBar la referme pour vous.
 
-TunnelBar lit les métriques de `cloudflared` (requêtes et connexions ouvertes). Si elles sont illisibles, le
-tunnel n'est jamais arrêté. Un tunnel arrêté faute de trafic laisse un message qui explique pourquoi. L'arrêt
-automatique ne fonctionne que tant que TunnelBar tourne, y compris pour les tunnels d'un cluster.
+- **Pour tous les tunnels :** dans les réglages, **Arrêter les tunnels inactifs** propose *Jamais* et 5, 15, 30,
+  60 ou 120 minutes.
+- **Pour un seul tunnel :** dans son formulaire, **Arrêt si inactif** remplace le délai global pour ce tunnel
+  seulement.
+
+Le détail d'un tunnel en cours indique quel délai s'applique. Un tunnel arrêté ainsi laisse le message *Arrêté
+faute de trafic*.
+
+TunnelBar lit les métriques de `cloudflared` toutes les 30 secondes. Une connexion longue, comme un WebSocket,
+compte comme du trafic. Si les métriques sont illisibles, le tunnel n'est jamais arrêté. L'arrêt automatique ne
+fonctionne que tant que TunnelBar tourne, y compris pour les tunnels d'un cluster.
 
 ## Kubernetes
 
-Un tunnel Domaine peut tourner dans un cluster plutôt que sur ce Mac. TunnelBar crée alors, par `kubectl`, un
-Deployment `cloudflared` nommé `tunnelbar-<id>` et un Secret nommé `tunnelbar-<id>-token` dans l'espace de noms
-choisi. Le jeton d'exécution passe par l'entrée standard dans le Secret et n'apparaît jamais sur une ligne de
-commande. Arrêter le tunnel réduit le Deployment à zéro réplique. `kubectl` doit être installé et son contexte
-joignable.
+Un tunnel Domaine peut tourner dans un cluster plutôt que sur ce Mac. Le pod continue de tourner Mac éteint, et
+rien n'est exposé sur le Mac.
+
+Dans le formulaire, réglez **Où tourne cloudflared** sur **Dans Kubernetes**, puis choisissez :
+
+- **Cluster (contexte kubeconfig)** : *Contexte courant*, ou l'un de vos contextes ;
+- **Namespace** : celui où se trouve le service ;
+- **Service dans le cluster** : son adresse à l'intérieur du cluster, par exemple `http://service:80`.
+
+TunnelBar crée alors, par `kubectl`, un Deployment `cloudflared` nommé `tunnelbar-<id>` et un Secret nommé
+`tunnelbar-<id>-token` dans ce namespace. Le jeton d'exécution passe par l'entrée standard dans le Secret et
+n'apparaît jamais sur une ligne de commande. **Arrêter** réduit le Deployment à zéro réplique. Le **Journal**
+affiche la sortie du pod.
+
+`kubectl` doit être installé et son contexte joignable.
 
 ## Où sont rangées les données
 
@@ -203,14 +370,25 @@ et ne le met dans aucun message d'erreur.
 
 | Vous voyez | Cause et solution |
 | --- | --- |
-| « Jeton refusé (HTTP 403). Il lui faut la permission … » | L'étape nommée dans le message n'a pas cette permission, ou elle est sur un périmètre trop étroit. Modifiez le jeton et vérifiez le niveau (Edit) et le périmètre (Entire account pour les permissions de compte). Le message se termine par la réponse de Cloudflare. |
-| « Access n'est pas activé sur ce compte Cloudflare » | Activez Zero Trust une fois, comme décrit plus haut. |
-| « Give at least one email to let in, or choose a public tunnel », ou « Ce tunnel n'a rien devant lui » | Un tunnel Domaine sans protection Access ne démarre pas. Ajoutez un email autorisé, ou rendez-le public volontairement. |
-| Nuage rouge alors que le tunnel tourne | La liste est actualisée 6 puis 14 secondes après un démarrage ou un arrêt. Appuyez sur ⌘R. S'il reste rouge, lisez les dernières lignes du journal du tunnel. |
-| Le domaine répond 404 | Le tunnel n'a que sa règle de repli (`* → http_status:404`, que Cloudflare ajoute toujours en dernier). La règle du nom de domaine manque : modifiez le tunnel et enregistrez. |
-| « Please wait before requesting another code » | Un service de connexion se limite à un code par minute et par adresse. Attendez 60 secondes et ne demandez qu'une fois. |
+| *Jeton refusé (HTTP 403). Il lui faut la permission …* | La permission nommée dans le message manque, ou son périmètre est trop étroit. Modifiez le jeton dans Cloudflare et vérifiez le niveau (Edit) et le périmètre (Entire account pour les permissions de compte). Le message se termine par la réponse de Cloudflare. |
+| *Enregistré, mais inutilisable : …* dans les réglages | Le jeton est enregistré mais Cloudflare le refuse. Le texte après les deux-points donne la raison. |
+| *Plusieurs comptes : choisissez-en un dans les Réglages.* | Le jeton voit plusieurs comptes. Choisissez-en un sous **Compte** dans les réglages. |
+| *Access n'est pas activé sur ce compte Cloudflare* | [Activez Zero Trust une fois](#activer-zero-trust-une-fois). |
+| *Demande un jeton d'API Cloudflare (avec un compte choisi)* dans le formulaire | Un tunnel Domaine ne peut pas encore être créé. Cliquez sur **Ouvrir les réglages**, enregistrez un jeton et choisissez le compte. |
+| *Indiquez au moins un e-mail, ou cochez Public.* | Le formulaire ne crée pas un tunnel Domaine que rien ne protège. Faites l'un ou l'autre. |
+| *Aucune protection Access : ce tunnel ne démarrera pas*, ou *Ce tunnel n'a rien devant lui* | Cliquez sur **Protéger…** et indiquez les e-mails autorisés, ou rendez le tunnel public volontairement. |
+| *cloudflared est introuvable* | Ouvrez les réglages et cliquez sur **Télécharger cloudflared**, ou saisissez le chemin de votre propre copie. |
+| **Modifier** et **Supprimer…** sont grisés | *Arrêtez le tunnel d'abord.* Les deux ne fonctionnent que sur un tunnel arrêté. |
+| *Enregistré. Redémarrez le tunnel pour l'appliquer.* | Le changement est enregistré. Arrêtez le tunnel et redémarrez-le. |
+| Nuage rouge alors que le tunnel tourne | Cloudflare annonce la santé avec quelques secondes de retard. TunnelBar la relit 6 puis 14 secondes après un démarrage ou un arrêt. Appuyez sur ⌘R. S'il reste rouge, lisez le **Journal** du tunnel. |
+| Le nom d'hôte répond 404 | Le tunnel n'a que sa règle de repli (`* → http_status:404`, que Cloudflare ajoute toujours en dernier). La règle du nom d'hôte manque : modifiez le tunnel et enregistrez. |
+| *Rien trouvé* sous **Détecté sur ce Mac** | Aucun conteneur Docker ne publie de port et aucun Service Kubernetes ne répond. Remplissez le formulaire à la main. |
+| *kubectl n'est pas installé* | TunnelBar pilote le cluster avec `kubectl`. Installez-le, puis rouvrez le formulaire. |
 | Le Dock affiche une icône vide | macOS a gardé une ancienne icône en cache après une recompilation. Lancez `lsregister -f` sur l'app puis `killall Dock`. |
 | macOS demande le mot de passe à chaque lancement | Seule l'ancienne version, qui utilisait le Trousseau, le faisait. Cette version ne l'utilise plus. |
+
+Toujours bloqué ? Cliquez sur **Copier le journal** dans le détail du tunnel et
+[ouvrez un ticket](https://github.com/kubeli-lab/tunnelbar/issues) avec.
 
 ## Compiler depuis les sources
 
