@@ -376,4 +376,4 @@ cargo test --workspace        # core tests, no network
 ```
 
 The ad hoc signature changes at each build, so macOS may ask again to allow network or notifications after you
-rebuild. See the [architecture decision](https://github.com/kubeli-lab/tunnelbar/blob/main/docs/adr/0001-reuse-kubeport-architecture.md) for how the code is organised.
+rebuild.
