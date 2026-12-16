@@ -1,0 +1,4 @@
+# Everyone who owns a path is asked to review changes to it (the "Require review from Code
+# Owners" rule of the main ruleset). The workflows run with write tokens: they are named on their own.
+*                  @lideke
+/.github/          @lideke
