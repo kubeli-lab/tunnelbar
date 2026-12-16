@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/kubeli-lab/tunnelbar/security/advisories/new
+    about: Report it privately. Do not open a public issue.
+  - name: User guide
+    url: https://kubeli-lab.github.io/tunnelbar/guide.html
+    about: Installation, the Cloudflare setup, everyday use and troubleshooting.

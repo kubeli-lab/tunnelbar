@@ -3,6 +3,8 @@ name = "tunnelbar-ffi"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [lib]
 # staticlib: linked into the SwiftUI app; cdylib: read by uniffi-bindgen to generate the Swift code.

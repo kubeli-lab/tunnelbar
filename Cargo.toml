@@ -6,6 +6,9 @@ members = ["core", "ffi"]
 version = "0.0.0"
 edition = "2024"
 publish = false
+license = "MIT"
+repository = "https://github.com/kubeli-lab/tunnelbar"
+homepage = "https://kubeli-lab.github.io/tunnelbar/"
 
 [profile.dev]
 debug = "line-tables-only"
