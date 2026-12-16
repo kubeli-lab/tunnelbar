@@ -1,33 +1,49 @@
-# TunnelBar
+<p align="center">
+  <img src="docs/assets/icon.png" alt="TunnelBar icon: a cocktail shaker with a tunnel mouth" width="128" height="128">
+</p>
 
-macOS menu bar app and desktop window to run and manage Cloudflare Tunnels. Same architecture as Kubeport:
-a Rust core (`core/`), a UniFFI bridge (`ffi/`) and a SwiftUI app (`app/`).
+<h1 align="center">TunnelBar</h1>
 
-Documentation: <https://kubeli-lab.github.io/tunnelbar/>, or in the repository the [user guide](docs/guide.md)
-(English) and the [guide d'utilisation](docs/guide.fr.md) (français).
+<p align="center">
+  Run and manage Cloudflare Tunnels from the macOS menu bar.<br>
+  Publish a service of your Mac, or of a Kubernetes cluster, on a public hostname without opening a port.
+</p>
 
-## What it does
+<p align="center">
+  <a href="https://github.com/kubeli-lab/tunnelbar/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/kubeli-lab/tunnelbar/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/kubeli-lab/tunnelbar/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/kubeli-lab/tunnelbar"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/kubeli-lab/tunnelbar"></a>
+  <img alt="macOS 14 or later" src="https://img.shields.io/badge/macOS-14%2B-informational">
+</p>
 
-- **Domain tunnels.** Creates a tunnel in your Cloudflare account through the API, with its DNS record and a
-  Cloudflare Access application in front of it. A tunnel without Access protection is not started unless you
-  mark it public.
-- **Quick tunnels.** A temporary `trycloudflare.com` address, optionally limited to one email.
-- **Menu bar panel.** Every saved tunnel with an on/off switch, the running ones first, and a count next to the
-  icon. The window lists the tunnels, their health as seen by Cloudflare, their routes and their logs.
-- **Idle timeout.** A tunnel with no traffic stops after 30 minutes by default; configurable globally and per
-  tunnel.
+<p align="center">
+  <a href="https://kubeli-lab.github.io/tunnelbar/">Website</a> ·
+  <a href="docs/guide.md">User guide</a> ·
+  <a href="docs/guide.fr.md">Guide d'utilisation (français)</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
+
+---
+
+TunnelBar puts every tunnel you use behind one switch in the menu bar. It creates the tunnel in your Cloudflare
+account, adds the DNS record, puts Cloudflare Access in front of it, runs `cloudflared`, and stops the tunnel
+when nobody uses it any more.
+
+## Features
+
+- **Domain tunnels.** Created in your Cloudflare account through the API, with a DNS record for the hostname
+  you choose and a Cloudflare Access application in front of it. A tunnel without Access protection does not
+  start unless you mark it public on purpose.
+- **Quick tunnels.** A throwaway `trycloudflare.com` address, no account needed, optionally limited to one email.
+- **Named tunnels.** Created through `cloudflared tunnel login`: no API token needed.
+- **Menu bar panel and window.** Every saved tunnel with an on/off switch, the running ones first, and a count
+  next to the icon. The window shows the health Cloudflare reports, the routes and the logs.
+- **Idle timeout.** A tunnel with no traffic stops after 30 minutes by default; set it globally or per tunnel.
 - **Kubernetes.** A domain tunnel can run as a `cloudflared` Deployment in a namespace, through `kubectl`.
-- **cloudflared.** Downloaded from the official release, verified against its checksums, when it is not installed.
-
-## Security
-
-- The Cloudflare API token is stored in `~/.config/tunnelbar/token` (mode 0600 in a 0700 folder). The core
-  receives it per call and never stores, logs or puts it in an error message. Each tunnel runs with its own run
-  token, passed through the `TUNNEL_TOKEN` environment variable or, in a cluster, through standard input into a
-  Secret, never on a command line.
-- Saved tunnels are validated before they reach the `cloudflared` command line (no value starting with `-`,
-  Quick tunnel targets must be `http(s)://`).
-- A Quick tunnel without an allowed email is open to anyone who has the address.
+- **Discovery.** Suggests tunnels for the Docker containers and Kubernetes Services it finds.
+- **`cloudflared` included on demand.** Downloaded from the official release and verified against its checksum
+  when it is not installed.
+- **English and French.**
 
 ## Install
 
@@ -37,31 +53,85 @@ brew trust kubeli-lab/tap     # Homebrew 7 and later
 brew install --cask kubeli-lab/tap/tunnelbar
 ```
 
-Apple silicon, macOS 14 or later. The app is signed ad hoc and not notarized: if macOS refuses to open it, run
-`xattr -dr com.apple.quarantine /Applications/TunnelBar.app` once.
+Or download `TunnelBar-X.Y.Z.zip` from the [latest release](https://github.com/kubeli-lab/tunnelbar/releases/latest).
 
-## Build
+Requires Apple silicon and macOS 14 or later. The app is signed ad hoc and not notarized: if macOS refuses to
+open it, run `xattr -dr com.apple.quarantine /Applications/TunnelBar.app` once.
+
+## Get started
+
+1. Open TunnelBar. A shaker icon appears in the menu bar and a window opens; if `cloudflared` is missing, the
+   window offers to download it.
+2. Open the settings (gear button or ⌘,) and sign in to Cloudflare with `cloudflared tunnel login`, or paste an
+   API token created with the link the app gives you.
+3. Click **+** (⌘N), choose **Domain**, then give a name, a hostname, the local service and the emails allowed in.
+4. Turn the tunnel on with its switch in the menu bar panel.
+
+The [user guide](docs/guide.md) walks through the Cloudflare setup, Access, Kubernetes and troubleshooting.
+
+## How it works
+
+```mermaid
+flowchart LR
+  app["SwiftUI app<br/><code>app/</code>"] -- UniFFI --> ffi["Bridge<br/><code>ffi/</code>"]
+  ffi --> core["Rust core<br/><code>core/</code><br/>Workspace"]
+  core --> cf["cloudflared<br/>(subprocess)"]
+  core --> api["Cloudflare API"]
+  core --> kube["kubectl"]
+```
+
+A menu bar tool opened many times a day has to open instantly and stay small, so the interface is SwiftUI and
+all the logic is in a Rust core with no async runtime. The app asks the core `Workspace` to save, start, stop or
+delete a tunnel and shows what it answers; the bridge only translates. `cloudflared` runs as a subprocess, the
+supported way to run tunnels. The reasons are in [`docs/adr/`](docs/adr/0001-reuse-kubeport-architecture.md).
+
+## Security
+
+- The Cloudflare API token is stored in `~/.config/tunnelbar/token` (mode 0600 in a 0700 folder). The core
+  receives it per call and never stores it, logs it or puts it in an error message.
+- Each tunnel runs with its own run token, passed through the `TUNNEL_TOKEN` environment variable or, in a
+  cluster, through standard input into a Secret. Never on a command line.
+- Saved tunnels are validated before they reach the `cloudflared` command line: no value starting with `-`,
+  `http(s)://` targets for Quick tunnels.
+- A Quick tunnel without an allowed email is open to anyone who has the address.
+
+Found a vulnerability? Please report it privately, as described in [SECURITY.md](SECURITY.md).
+
+## Build from source
+
+You need a Mac, the stable Rust toolchain and Xcode 16 or later.
 
 ```sh
 scripts/build-app.sh          # dist/TunnelBar.app, ad hoc signed
-cargo test --workspace        # core tests (fake cloudflared scripts, fake HTTP servers, no network)
+cargo test --locked           # the core: fake cloudflared scripts and HTTP servers, no network
 ```
 
-Config: `~/Library/Application Support/Tunnelbar/config.toml` (override with `TUNNELBAR_CONFIG`).
+The configuration is `~/Library/Application Support/Tunnelbar/config.toml`; set `TUNNELBAR_CONFIG` to use
+another file. [CONTRIBUTING.md](CONTRIBUTING.md) has the development loop, the layout of the code and the checks
+CI runs.
+
+## Contributing
+
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first, and follow the
+[Code of Conduct](CODE_OF_CONDUCT.md). Commits and pull request titles follow
+[Conventional Commits](https://www.conventionalcommits.org/).
 
 ## Releases
 
-Commits on `main` follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`,
-`ci:`, and `!` or a `BREAKING CHANGE:` footer for a breaking change). release-please keeps a release pull request
-open with the next version and the changelog. Merging it tags `vX.Y.Z`, builds the app on a macOS runner,
-uploads `TunnelBar-X.Y.Z.zip` to the GitHub release and, when the repository variable `HOMEBREW_TAP_ENABLED` is
-`true`, updates the cask in `kubeli-lab/homebrew-tap` as the `kubeli-lab-homebrew-tap` GitHub App (variable
-`HOMEBREW_TAP_CLIENT_ID`, secret `HOMEBREW_TAP_APP_KEY`).
-The repository setting "Allow GitHub Actions to create and approve pull requests" must be on.
+release-please keeps a release pull request open with the next version and the changelog, built from the
+Conventional Commits on `main`. Merging it tags `vX.Y.Z`, builds the app on a macOS runner, uploads
+`TunnelBar-X.Y.Z.zip` to the GitHub release and, when the repository variable `HOMEBREW_TAP_ENABLED` is `true`,
+updates the cask in `kubeli-lab/homebrew-tap` as the `kubeli-lab-homebrew-tap` GitHub App (variable
+`HOMEBREW_TAP_CLIENT_ID`, secret `HOMEBREW_TAP_APP_KEY`). The repository setting "Allow GitHub Actions to create
+and approve pull requests" must be on.
 
-## Not done
+## Known gaps
 
-- Release packaging, a stable signing identity, Swift tests.
-- A way to run `cloudflared` as a Docker Compose container.
-- Reading the real `cloudflared` metric names from a connected tunnel was never checked against a live one;
-  the idle timeout relies on the names in Cloudflare's documentation.
+- No Swift tests, and no stable signing identity (hence no notarization).
+- No Docker Compose container for `cloudflared`.
+- The idle timeout relies on the `cloudflared` metric names in Cloudflare's documentation; they were never
+  checked against a live tunnel.
+
+## License
+
+[MIT](LICENSE)
