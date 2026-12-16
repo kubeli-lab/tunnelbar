@@ -1,0 +1,49 @@
+name: Bug report
+description: Something does not work as the user guide says
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **A security problem is not an issue**: use a
+        [private report](https://github.com/kubeli-lab/tunnelbar/security/advisories/new).
+        Remove tokens, account ids and any hostname you want to keep private from what you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, what you got.
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of tunnel
+      options: [Domain tunnel, Quick tunnel, Named tunnel (cloudflared login), In a Kubernetes cluster, Not about a tunnel]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: TunnelBar version
+      description: The release you installed, for example 0.1.0.
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and chip
+      placeholder: macOS 15.2, Apple silicon
+    validations:
+      required: true
+  - type: input
+    id: cloudflared
+    attributes:
+      label: cloudflared version
+      description: Output of `cloudflared --version`, if you know it.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or a screenshot
+      description: The log lines of the tunnel in the window help most. Redact anything private.
+      render: text
