@@ -232,6 +232,71 @@ mod tests {
     }
 
     #[test]
+    fn a_config_saved_before_forwards_existed_loads_unchanged_and_is_written_back_the_same() {
+        let path = temp_file("before-forwards");
+        let mut config = Config::default();
+        config.upsert(spec("1")).unwrap();
+        config.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("forward"), "{text}");
+        let loaded = Config::load(&path).unwrap();
+        assert_eq!(loaded, config);
+        assert!(loaded.tunnels[0].forward.is_unset());
+        loaded.save(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    }
+
+    #[test]
+    fn a_forward_is_saved_as_kind_forward_and_read_back() {
+        use crate::spec::{ForwardTarget, K8s, Resource};
+        let path = temp_file("forward");
+        let mut config = Config::default();
+        for (id, resource) in [
+            ("svc", Resource::Service("postgres".into())),
+            ("pod", Resource::Pod("postgres-0".into())),
+        ] {
+            config
+                .upsert(TunnelSpec {
+                    id: id.into(),
+                    name: id.into(),
+                    kind: Kind::Forward,
+                    k8s: K8s {
+                        context: "orbstack".into(),
+                        namespace: "data".into(),
+                    },
+                    forward: ForwardTarget {
+                        resource,
+                        remote_port: 5432,
+                        local_port: 15432,
+                    },
+                    idle_minutes: Some(0),
+                    ..TunnelSpec::default()
+                })
+                .unwrap();
+        }
+        config.upsert(spec("q")).unwrap();
+        config.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.matches("kind = \"forward\"").count(), 2, "{text}");
+        assert_eq!(Config::load(&path).unwrap(), config);
+    }
+
+    #[test]
+    fn upsert_refuses_an_invalid_forward() {
+        let mut config = Config::default();
+        let bad = TunnelSpec {
+            id: "f".into(),
+            name: "db".into(),
+            kind: Kind::Forward,
+            ..TunnelSpec::default()
+        };
+        assert!(matches!(
+            config.upsert(bad),
+            Err(ConfigError::Spec(SpecError::BadCluster(_)))
+        ));
+    }
+
+    #[test]
     fn a_tunnel_idle_setting_survives_a_save_and_is_absent_when_unset() {
         let dir = std::env::temp_dir().join(format!("tunnelbar-idle-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

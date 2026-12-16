@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 /// Quick Tunnel (temporary `trycloudflare.com` address), a named Tunnel whose credentials
 /// are already on this Mac, or a Managed Tunnel: created in the Cloudflare account by this
-/// app, with its public hostname, and deleted with it.
+/// app, with its public hostname, and deleted with it. A Forward is not a Cloudflare Tunnel at
+/// all: a local port that reaches a Service or a Pod of a Kubernetes cluster, run in this process.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -12,6 +13,7 @@ pub enum Kind {
     Quick,
     Named,
     Managed,
+    Forward,
 }
 
 /// A saved, named Tunnel.
@@ -22,6 +24,8 @@ pub struct TunnelSpec {
     pub kind: Kind,
     /// Quick and Managed: the local service to expose (`http://localhost:13000`).
     /// Named: the tunnel name or UUID given to `cloudflared tunnel run`.
+    /// A Forward has none: it names its target in `forward`.
+    #[serde(default)]
     pub target: String,
     /// Quick: emails allowed through `--allowed-mail` (empty = open to anyone with the URL).
     /// Managed: who the Cloudflare Access application lets in. `me@x.fr` is one address,
@@ -44,8 +48,12 @@ pub struct TunnelSpec {
     pub config_path: String,
     /// Managed only: run `cloudflared` as a Deployment in this Kubernetes namespace instead of
     /// on this Mac. Empty namespace = on this Mac.
+    /// Forward: the context and namespace of the cluster it reaches.
     #[serde(default)]
     pub k8s: K8s,
+    /// Forward only: what it reaches, and the two ports.
+    #[serde(default, skip_serializing_if = "ForwardTarget::is_unset")]
+    pub forward: ForwardTarget,
     /// Minutes without traffic before this Tunnel is stopped. `None` = the app-wide timeout;
     /// `Some(0)` = never stop this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -59,6 +67,48 @@ pub struct K8s {
     pub context: String,
     /// Namespace of the Deployment, next to the service it exposes. Empty = not in Kubernetes.
     pub namespace: String,
+}
+
+/// What a Forward reaches in its namespace.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Resource {
+    /// The pod behind the Service is looked up again whenever it changes.
+    Service(String),
+    /// One pod by name, for when there is no Service in front of it.
+    Pod(String),
+}
+
+impl Resource {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Service(name) | Self::Pod(name) => name,
+        }
+    }
+}
+
+impl Default for Resource {
+    fn default() -> Self {
+        Self::Service(String::new())
+    }
+}
+
+/// Where a Forward goes: a Service or Pod of its `k8s` namespace, and the two ports.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ForwardTarget {
+    pub resource: Resource,
+    /// The Service's port (or the Pod's port).
+    pub remote_port: u16,
+    /// Listened on `127.0.0.1` (and `[::1]`) of this Mac.
+    pub local_port: u16,
+}
+
+impl ForwardTarget {
+    /// Nothing set: the state of every spec that is not a Forward, kept out of the saved file.
+    pub fn is_unset(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// A Kubernetes namespace: lowercase letters, digits and dashes, 63 characters at most.
@@ -91,6 +141,12 @@ pub enum Problem {
     Target,
     Hostname,
     Mails,
+    /// A Forward: no kubeconfig context chosen.
+    Context,
+    /// A Forward: no valid namespace.
+    Namespace,
+    /// A Forward: a port is 0.
+    Port,
 }
 
 /// Trimmed, no blanks, no duplicates.
@@ -127,6 +183,14 @@ pub enum SpecError {
     BadCluster(String),
     #[error("only a Domain tunnel can run in Kubernetes")]
     ClusterNeedsManaged,
+    #[error("a Forward needs the name of a Service or a Pod")]
+    EmptyForwardTarget,
+    #[error("a Forward's ports are 1 to 65535")]
+    ZeroPort,
+    #[error("a Forward has no {0}")]
+    ForwardWithTunnelField(&'static str),
+    #[error("a Forward does not run cloudflared")]
+    ForwardIsNotAProcess,
 }
 
 /// One email, or a whole domain as `*@x.fr` / `@x.fr`. No option-looking or blank values: it may
@@ -170,6 +234,9 @@ impl TunnelSpec {
         }
         if self.name.trim().starts_with('-') {
             return Err(SpecError::BadName);
+        }
+        if self.kind == Kind::Forward {
+            return self.validate_forward();
         }
         let target = self.target.trim();
         if target.is_empty() {
@@ -225,12 +292,43 @@ impl TunnelSpec {
                     return Err(SpecError::BadNamedTarget);
                 }
             }
+            Kind::Forward => unreachable!("checked first"),
         }
         Ok(())
     }
 
-    /// Arguments after the `cloudflared` binary.
+    /// A Forward is run by this process through the Kubernetes API: no command line, so the
+    /// only rules are the ones the engine needs, and nothing that belongs to a Tunnel.
+    fn validate_forward(&self) -> Result<(), SpecError> {
+        let (ctx, ns) = (self.k8s.context.trim(), &self.k8s.namespace);
+        if ctx.is_empty() || !valid_namespace(ns) {
+            return Err(SpecError::BadCluster(format!("{ctx} / {ns}")));
+        }
+        if self.forward.resource.name().trim().is_empty() {
+            return Err(SpecError::EmptyForwardTarget);
+        }
+        if self.forward.remote_port == 0 || self.forward.local_port == 0 {
+            return Err(SpecError::ZeroPort);
+        }
+        let stray = [
+            ("target", !self.target.trim().is_empty()),
+            ("hostname", !self.hostname.trim().is_empty()),
+            ("allowed mail", !self.allowed_mail.is_empty()),
+            ("public setting", self.public),
+            ("Cloudflare objects", self.remote != Remote::default()),
+            ("cloudflared config", !self.config_path.is_empty()),
+        ];
+        match stray.into_iter().find(|(_, set)| *set) {
+            Some((field, _)) => Err(SpecError::ForwardWithTunnelField(field)),
+            None => Ok(()),
+        }
+    }
+
+    /// Arguments after the `cloudflared` binary. A Forward has no `cloudflared`: none.
     pub fn args(&self) -> Vec<String> {
+        if self.kind == Kind::Forward {
+            return Vec::new();
+        }
         let mut args = vec!["tunnel".to_owned(), "--no-autoupdate".to_owned()];
         match self.kind {
             Kind::Quick => {
@@ -253,6 +351,7 @@ impl TunnelSpec {
             }
             // The token comes from the TUNNEL_TOKEN environment variable, not the command line.
             Kind::Managed => args.push("run".to_owned()),
+            Kind::Forward => unreachable!("returned above"),
         }
         args
     }
@@ -273,7 +372,8 @@ impl TunnelSpec {
         Ok(())
     }
 
-    /// A Managed Tunnel whose `cloudflared` runs in a Kubernetes namespace.
+    /// A Managed Tunnel whose `cloudflared` runs in a Kubernetes namespace. A Forward is not one:
+    /// it also has a namespace, but it runs in this process.
     pub fn in_cluster(&self) -> bool {
         self.kind == Kind::Managed && !self.k8s.namespace.is_empty()
     }
@@ -323,8 +423,36 @@ impl TunnelSpec {
                     self.allowed_mail = mails;
                 }
             }
+            // What a Forward does not use is not trimmed away here: `validate` refuses it.
+            Kind::Forward => {
+                self.allowed_mail = mails;
+                self.k8s.context = self.k8s.context.trim().to_owned();
+                self.k8s.namespace = self.k8s.namespace.trim().to_owned();
+                let name = self.forward.resource.name().trim().to_owned();
+                self.forward.resource = match self.forward.resource {
+                    Resource::Service(_) => Resource::Service(name),
+                    Resource::Pod(_) => Resource::Pod(name),
+                };
+            }
+        }
+        if self.kind != Kind::Forward {
+            self.forward = ForwardTarget::default();
         }
         self
+    }
+
+    fn forward_problem(&self) -> Option<Problem> {
+        if self.forward.resource.name().is_empty() {
+            Some(Problem::Target)
+        } else if self.k8s.context.is_empty() {
+            Some(Problem::Context)
+        } else if !valid_namespace(&self.k8s.namespace) {
+            Some(Problem::Namespace)
+        } else if self.forward.remote_port == 0 || self.forward.local_port == 0 {
+            Some(Problem::Port)
+        } else {
+            None
+        }
     }
 
     /// The first thing that stops a draft from being saved, for a form to say before any round
@@ -334,13 +462,16 @@ impl TunnelSpec {
         if spec.name.is_empty() {
             return Some(Problem::Name);
         }
+        if spec.kind == Kind::Forward {
+            return spec.forward_problem();
+        }
         if spec.target.is_empty() {
             return Some(Problem::Target);
         }
         let needs_hostname = match spec.kind {
             Kind::Managed => true,
             Kind::Named => creating || spec.is_driven(),
-            Kind::Quick => false,
+            Kind::Quick | Kind::Forward => false,
         };
         if needs_hostname && !valid_hostname(&spec.hostname) {
             return Some(Problem::Hostname);
@@ -378,6 +509,144 @@ mod tests {
             public,
             ..TunnelSpec::default()
         }
+    }
+
+    fn forward() -> TunnelSpec {
+        TunnelSpec {
+            id: "f".into(),
+            name: "db".into(),
+            kind: Kind::Forward,
+            k8s: K8s {
+                context: "orbstack".into(),
+                namespace: "data".into(),
+            },
+            forward: ForwardTarget {
+                resource: Resource::Service("postgres".into()),
+                remote_port: 5432,
+                local_port: 15432,
+            },
+            ..TunnelSpec::default()
+        }
+    }
+
+    #[test]
+    fn a_forward_is_valid_and_runs_in_this_process() {
+        let spec = forward();
+        assert_eq!(spec.validate(), Ok(()));
+        assert!(!spec.in_cluster());
+        assert!(!spec.remote_backed() && !spec.unprotected() && spec.public_url().is_none());
+        assert_eq!(spec.first_problem(true), None);
+        let pod = TunnelSpec {
+            forward: ForwardTarget {
+                resource: Resource::Pod("postgres-0".into()),
+                ..spec.forward
+            },
+            ..spec
+        };
+        assert_eq!(pod.validate(), Ok(()));
+    }
+
+    #[test]
+    fn an_invalid_forward_is_refused_with_its_own_error() {
+        let with = |change: &dyn Fn(&mut TunnelSpec)| {
+            let mut spec = forward();
+            change(&mut spec);
+            spec.validate()
+        };
+        assert_eq!(with(&|s| s.name = " ".into()), Err(SpecError::EmptyName));
+        assert_eq!(with(&|s| s.name = "-x".into()), Err(SpecError::BadName));
+        for ns in ["", "Bad", "-x", "a b"] {
+            assert!(
+                matches!(
+                    with(&|s| s.k8s.namespace = ns.into()),
+                    Err(SpecError::BadCluster(_))
+                ),
+                "{ns:?}"
+            );
+        }
+        // The engine reads the context by name: there is no "current" one to fall back on.
+        assert!(matches!(
+            with(&|s| s.k8s.context.clear()),
+            Err(SpecError::BadCluster(_))
+        ));
+        for name in ["", "  "] {
+            for resource in [Resource::Service(name.into()), Resource::Pod(name.into())] {
+                assert_eq!(
+                    with(&|s| s.forward.resource = resource.clone()),
+                    Err(SpecError::EmptyForwardTarget)
+                );
+            }
+        }
+        assert_eq!(
+            with(&|s| s.forward.remote_port = 0),
+            Err(SpecError::ZeroPort)
+        );
+        assert_eq!(
+            with(&|s| s.forward.local_port = 0),
+            Err(SpecError::ZeroPort)
+        );
+        let stray = |change: &dyn Fn(&mut TunnelSpec), field: &'static str| {
+            assert_eq!(with(change), Err(SpecError::ForwardWithTunnelField(field)));
+        };
+        stray(&|s| s.target = "http://localhost:1".into(), "target");
+        stray(&|s| s.hostname = "a.example.com".into(), "hostname");
+        stray(&|s| s.allowed_mail = vec!["me@x.fr".into()], "allowed mail");
+        stray(&|s| s.public = true, "public setting");
+        stray(&|s| s.remote.tunnel_id = "t".into(), "Cloudflare objects");
+        stray(&|s| s.config_path = "/x.yml".into(), "cloudflared config");
+    }
+
+    #[test]
+    fn a_forward_draft_names_its_first_problem() {
+        let with = |change: &dyn Fn(&mut TunnelSpec)| {
+            let mut spec = forward();
+            change(&mut spec);
+            spec.first_problem(true)
+        };
+        assert_eq!(with(&|s| s.name.clear()), Some(Problem::Name));
+        assert_eq!(
+            with(&|s| s.forward.resource = Resource::Pod(" ".into())),
+            Some(Problem::Target)
+        );
+        assert_eq!(with(&|s| s.k8s.context.clear()), Some(Problem::Context));
+        assert_eq!(
+            with(&|s| s.k8s.namespace = "Bad".into()),
+            Some(Problem::Namespace)
+        );
+        assert_eq!(with(&|s| s.forward.local_port = 0), Some(Problem::Port));
+        // A Forward needs no hostname.
+        assert_eq!(with(&|_| {}), None);
+    }
+
+    #[test]
+    fn only_a_forward_keeps_its_forward_fields() {
+        let draft = TunnelSpec {
+            name: " db ".into(),
+            k8s: K8s {
+                context: " orbstack ".into(),
+                namespace: " data ".into(),
+            },
+            forward: ForwardTarget {
+                resource: Resource::Service(" postgres ".into()),
+                ..forward().forward
+            },
+            ..forward()
+        };
+        let kept = draft.clone().normalized();
+        assert_eq!(kept.k8s.context, "orbstack");
+        assert_eq!(kept.k8s.namespace, "data");
+        assert_eq!(kept.forward.resource, Resource::Service("postgres".into()));
+        let quick = TunnelSpec {
+            kind: Kind::Quick,
+            ..draft
+        }
+        .normalized();
+        assert!(quick.forward.is_unset());
+    }
+
+    #[test]
+    fn a_forward_has_no_command_line() {
+        assert!(forward().args().is_empty());
     }
 
     #[test]

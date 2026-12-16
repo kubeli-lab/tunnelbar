@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use crate::spec::{Kind, TunnelSpec};
+use crate::spec::{Kind, SpecError, TunnelSpec};
 
 const LOG_LINES: usize = 200;
 /// SIGTERM first; SIGKILL if the process is still there after this long.
@@ -151,6 +151,9 @@ impl Supervisor {
         env: &[(&str, &str)],
     ) -> Result<(), ProcessError> {
         spec.validate()?;
+        if spec.kind == Kind::Forward {
+            return Err(SpecError::ForwardIsNotAProcess.into());
+        }
         if !self.bin.is_file() {
             return Err(ProcessError::NotInstalled);
         }
@@ -210,7 +213,7 @@ impl Supervisor {
                                 e.state = State::Running;
                             }
                         }
-                        Kind::Named | Kind::Managed => {
+                        Kind::Named | Kind::Managed | Kind::Forward => {
                             if registered(&line) {
                                 e.state = State::Running;
                             }

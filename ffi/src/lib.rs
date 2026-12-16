@@ -27,12 +27,20 @@ pub enum KindView {
     Managed,
 }
 
-impl From<Kind> for KindView {
-    fn from(kind: Kind) -> Self {
+/// A Forward: a saved entry the app does not list yet.
+// Issue #11 gives the app a Forward case; until then the bridge leaves these entries out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotShownYet;
+
+impl TryFrom<Kind> for KindView {
+    type Error = NotShownYet;
+
+    fn try_from(kind: Kind) -> std::result::Result<Self, NotShownYet> {
         match kind {
-            Kind::Quick => Self::Quick,
-            Kind::Named => Self::Named,
-            Kind::Managed => Self::Managed,
+            Kind::Quick => Ok(Self::Quick),
+            Kind::Named => Ok(Self::Named),
+            Kind::Managed => Ok(Self::Managed),
+            Kind::Forward => Err(NotShownYet),
         }
     }
 }
@@ -76,12 +84,14 @@ pub struct SpecView {
     pub idle_minutes: Option<u32>,
 }
 
-impl From<TunnelSpec> for SpecView {
-    fn from(spec: TunnelSpec) -> Self {
-        Self {
+impl TryFrom<TunnelSpec> for SpecView {
+    type Error = NotShownYet;
+
+    fn try_from(spec: TunnelSpec) -> std::result::Result<Self, NotShownYet> {
+        Ok(Self {
             id: spec.id,
             name: spec.name,
-            kind: spec.kind.into(),
+            kind: spec.kind.try_into()?,
             target: spec.target,
             allowed_mail: spec.allowed_mail,
             hostname: spec.hostname,
@@ -95,7 +105,7 @@ impl From<TunnelSpec> for SpecView {
             k8s_namespace: spec.k8s.namespace,
             config_path: spec.config_path,
             idle_minutes: spec.idle_minutes,
-        }
+        })
     }
 }
 
@@ -122,6 +132,8 @@ impl From<SpecView> for TunnelSpec {
             },
             config_path: view.config_path,
             idle_minutes: view.idle_minutes,
+            // The app has no Forward to send yet.
+            forward: Default::default(),
         }
     }
 }
@@ -430,15 +442,17 @@ impl From<RunState> for CoreRunState {
     }
 }
 
-impl From<workspace::TunnelStatus> for TunnelView {
-    fn from(t: workspace::TunnelStatus) -> Self {
-        Self {
-            spec: t.spec.into(),
+impl TryFrom<workspace::TunnelStatus> for TunnelView {
+    type Error = NotShownYet;
+
+    fn try_from(t: workspace::TunnelStatus) -> std::result::Result<Self, NotShownYet> {
+        Ok(Self {
+            spec: t.spec.try_into()?,
             state: t.state.into(),
             url: t.url,
             logs: t.logs,
             idle_minutes: t.idle_minutes,
-        }
+        })
     }
 }
 
@@ -562,18 +576,28 @@ impl From<workspace::CliStatus> for CliStatus {
 
 impl From<workspace::Snapshot> for Snapshot {
     fn from(s: workspace::Snapshot) -> Self {
+        // The app lists what it can show, so what it counts must be the same set.
+        let shown: Vec<workspace::TunnelStatus> = s
+            .tunnels
+            .into_iter()
+            .filter(|t| t.spec.kind != Kind::Forward)
+            .collect();
+        let summary = workspace::Summary::of(&shown);
         Self {
-            tunnels: s.tunnels.into_iter().map(Into::into).collect(),
+            tunnels: shown
+                .into_iter()
+                .filter_map(|t| TunnelView::try_from(t).ok())
+                .collect(),
             summary: SummaryView {
-                global: match s.summary.global {
+                global: match summary.global {
                     GlobalState::Idle => GlobalStateView::Idle,
                     GlobalState::Active => GlobalStateView::Active,
                     GlobalState::Error => GlobalStateView::Error,
                 },
-                running: s.summary.running,
-                quit_stops_tunnels: s.summary.quit_stops_tunnels,
-                needs_idle_watch: s.summary.needs_idle_watch,
-                has_cluster_tunnels: s.summary.has_cluster_tunnels,
+                running: summary.running,
+                quit_stops_tunnels: summary.quit_stops_tunnels,
+                needs_idle_watch: summary.needs_idle_watch,
+                has_cluster_tunnels: summary.has_cluster_tunnels,
             },
             account_id: s.account_id,
             cloudflared_path: s.cloudflared_path,
@@ -707,6 +731,8 @@ pub fn spec_problem(spec: SpecView, creating: bool) -> Option<SpecProblem> {
             Problem::Target => SpecProblem::Target,
             Problem::Hostname => SpecProblem::Hostname,
             Problem::Mails => SpecProblem::Mails,
+            // The form cannot make a Forward yet: issue #11 gives these their own cases.
+            Problem::Context | Problem::Namespace | Problem::Port => SpecProblem::Target,
         })
 }
 
@@ -755,7 +781,12 @@ impl Tunnelbar {
     pub fn save(&self, api_token: Option<String>, spec: SpecView) -> Result<Saved> {
         let saved = self.ws.save(api_token.as_deref(), spec.into())?;
         Ok(Saved {
-            spec: saved.spec.into(),
+            spec: saved
+                .spec
+                .try_into()
+                .map_err(|NotShownYet| TunnelbarError::InvalidSpec {
+                    detail: "this app does not edit a Forward yet".into(),
+                })?,
             restart_needed: saved.restart_needed,
         })
     }
@@ -929,7 +960,8 @@ mod tests {
             target: "http://localhost:3000".into(),
             ..TunnelSpec::default()
         }
-        .into()
+        .try_into()
+        .unwrap()
     }
 
     #[test]
@@ -945,6 +977,41 @@ mod tests {
         let again =
             Tunnelbar::new(Some(path.to_string_lossy().into_owned()), Box::new(Silent)).unwrap();
         assert_eq!(again.snapshot().tunnels[0].spec.name, "web");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_forward_is_left_out_of_what_the_app_sees() {
+        let dir =
+            std::env::temp_dir().join(format!("tunnelbar-ffi-{}-forward", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("config.toml"),
+            r#"
+[[tunnel]]
+id = "f1"
+name = "db"
+kind = "forward"
+[tunnel.k8s]
+context = "dev"
+namespace = "data"
+[tunnel.forward]
+resource = { service = "postgres" }
+remote_port = 5432
+local_port = 5432
+"#,
+        )
+        .unwrap();
+        let core = Tunnelbar::new(
+            Some(dir.join("config.toml").to_string_lossy().into_owned()),
+            Box::new(Silent),
+        )
+        .unwrap();
+        core.save(None, quick()).unwrap();
+        let snapshot = core.snapshot();
+        assert_eq!(snapshot.tunnels.len(), 1);
+        assert_eq!(snapshot.tunnels[0].spec.id, "q1");
         let _ = std::fs::remove_dir_all(dir);
     }
 
