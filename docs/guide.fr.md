@@ -398,5 +398,4 @@ cargo test --workspace        # tests du cœur, sans réseau
 ```
 
 La signature « ad hoc » change à chaque compilation : macOS peut donc redemander d'autoriser le réseau ou les
-notifications après une recompilation. La [décision d'architecture](https://github.com/kubeli-lab/tunnelbar/blob/main/docs/adr/0001-reuse-kubeport-architecture.md)
-explique l'organisation du code.
+notifications après une recompilation.

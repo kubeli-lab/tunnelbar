@@ -87,7 +87,7 @@ flowchart LR
 A menu bar tool opened many times a day has to open instantly and stay small, so the interface is SwiftUI and
 all the logic is in a Rust core with no async runtime. The app asks the core `Workspace` to save, start, stop or
 delete a tunnel and shows what it answers; the bridge only translates. `cloudflared` runs as a subprocess, the
-supported way to run tunnels. The reasons are in [`docs/adr/`](docs/adr/0001-reuse-kubeport-architecture.md).
+supported way to run tunnels.
 
 ## Security
 

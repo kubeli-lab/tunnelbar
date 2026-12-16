@@ -38,7 +38,6 @@ generated, not committed.
 | `ffi/` | The UniFFI bridge. It only translates: records for Swift, errors for the UI, a listener for process threads. No logic. |
 | `app/` | The SwiftUI app. It shows what the core decides and never copies a rule: use `specFacts`, `specProblem`, `mergeEntries`, `snapshot()`. |
 | `docs/` | The GitHub Pages site and the user guides (English and French). |
-| `docs/adr/` | Decisions that are settled. Read them before proposing to undo one. |
 
 Two rules come from that split:
 
