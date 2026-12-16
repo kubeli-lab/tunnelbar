@@ -7,11 +7,19 @@ impl Workspace {
 
     /// `api_token` is only used by Managed Tunnels, to fetch the token `cloudflared` runs with.
     /// That token goes to the process through its environment (or into a Secret of the cluster)
-    /// and is never stored.
+    /// and is never stored. A Forward needs none and starts at once: it is Starting until the
+    /// cluster answers, and a refusal comes as its `Failed` state, not as an error here.
     pub fn start(&self, id: &str, api_token: Option<&str>) -> Result<()> {
         let spec = self.find(id)?;
         // A new run gets its whole idle timeout, whatever the previous one had counted.
         lock(&self.idle).forget(id);
+        if spec.kind == Kind::Forward {
+            spec.validate()?;
+            let config = lock(&self.config);
+            self.forwards
+                .activate(&config.tunnels, config.idle_minutes, id);
+            return Ok(());
+        }
         if spec.kind != Kind::Managed {
             lock(&self.supervisor).start(&spec)?;
             return Ok(());
@@ -51,6 +59,10 @@ impl Workspace {
     }
 
     pub(super) fn stop_spec(&self, spec: &TunnelSpec) -> Result<()> {
+        if spec.kind == Kind::Forward {
+            self.forwards.deactivate(&spec.id);
+            return Ok(());
+        }
         if !spec.in_cluster() {
             lock(&self.supervisor).stop(&spec.id);
             return Ok(());
@@ -69,6 +81,21 @@ impl Workspace {
     /// Ends every process this app started. Call before quitting.
     pub fn shutdown(&self) {
         lock(&self.supervisor).stop_all();
+        self.forwards.deactivate_all();
+    }
+
+    /// Forwards the engine stopped since the last call because another Forward took their local
+    /// port: `(stopped, by)`, as names. Call it when notified, like `enforce_idle_timeout`.
+    pub fn take_displaced(&self) -> Vec<(String, String)> {
+        let name = |id: &str| {
+            self.find(id)
+                .map_or_else(|_| id.to_owned(), |spec| spec.name)
+        };
+        self.forwards
+            .take_displaced()
+            .into_iter()
+            .map(|d| (name(&d.id), name(&d.by)))
+            .collect()
     }
 
     // MARK: Deleting
@@ -76,6 +103,7 @@ impl Workspace {
     /// Removes the saved Tunnel from this app only. A Managed Tunnel stays in Cloudflare.
     pub fn forget(&self, id: &str) -> Result<()> {
         lock(&self.supervisor).stop(id);
+        self.forwards.deactivate(id);
         self.edit(|config| {
             config.remove(id);
             Ok(())
