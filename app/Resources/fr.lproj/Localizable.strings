@@ -263,4 +263,5 @@
 "detail.idleCountdownSoon" = "S'arrête dans moins d'une minute si aucune connexion ne s'ouvre";
 "row.deleteForwardYes" = "Supprimer";
 "row.deleteConfirmForward" = "Le Forward est retiré de TunnelBar. Rien ne change dans le cluster.";
+"message.displaced" = "« %1$@ » a été arrêté : « %2$@ » utilise le même port local.";
 "row.stopFirstForward" = "Désactivez d'abord le Forward.";

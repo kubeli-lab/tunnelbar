@@ -263,4 +263,5 @@
 "detail.idleCountdownSoon" = "Switches off in less than a minute unless a connection opens";
 "row.deleteForwardYes" = "Delete";
 "row.deleteConfirmForward" = "The Forward is removed from TunnelBar. Nothing changes in the cluster.";
+"message.displaced" = "“%1$@” was switched off: “%2$@” uses the same local port.";
 "row.stopFirstForward" = "Switch the Forward off first.";
