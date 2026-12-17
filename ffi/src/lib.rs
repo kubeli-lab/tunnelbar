@@ -21,9 +21,9 @@ use tunnelbar_core::workspace::{
     self, DiscoveryError, GlobalState, Listing, RunState as CoreRunState,
 };
 use tunnelbar_core::{
-    ApiError, ClusterOrigin, ConfigError, Env, ForwardTarget, Health, InstallError, K8s, Kind,
-    KubeError, Problem, ProcessError, Remote, Resource, SpecError, TunnelSpec, Workspace, discover,
-    idle,
+    ApiError, ClusterOrigin, ConfigError, Env, ForwardTarget, Health, ImportReport, InstallError,
+    K8s, Kind, KubeError, Problem, ProcessError, Remote, Resource, SpecError, TunnelSpec,
+    Workspace, discover, idle,
 };
 
 uniffi::setup_scaffolding!();
@@ -646,6 +646,53 @@ pub struct DisplacedView {
     pub by: String,
 }
 
+/// A Kubeport entry that was left out of an import.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct InvalidEntryView {
+    /// Its name in the Kubeport file, or its position when it has none.
+    pub name: String,
+    /// Why, in the core's words (English): shown as the detail of the translated message.
+    pub reason: String,
+}
+
+/// What an import of a Kubeport configuration did. The Kubeport file is never changed.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ImportReportView {
+    /// The file that was looked at.
+    pub path: String,
+    /// False when there is no file there: nothing to import, not an error.
+    pub found: bool,
+    /// The names the new entries were saved under; a name already in use got a suffix.
+    pub added: Vec<String>,
+    /// Kubeport names of the entries TunnelBar already had (same cluster, namespace, target and
+    /// ports).
+    pub already_present: Vec<String>,
+    pub invalid: Vec<InvalidEntryView>,
+    /// The file names its own kubeconfig; TunnelBar reads the one of the login shell, so the
+    /// contexts of the imported Forwards may not exist there.
+    pub kubeconfig: Option<String>,
+}
+
+impl From<ImportReport> for ImportReportView {
+    fn from(report: ImportReport) -> Self {
+        Self {
+            path: report.path.display().to_string(),
+            found: report.found,
+            added: report.added,
+            already_present: report.already_present,
+            invalid: report
+                .invalid
+                .into_iter()
+                .map(|i| InvalidEntryView {
+                    name: i.name,
+                    reason: i.reason,
+                })
+                .collect(),
+            kubeconfig: report.kubeconfig.map(|p| p.display().to_string()),
+        }
+    }
+}
+
 /// Implemented on the Swift side. Called from a process thread, never the main thread.
 #[uniffi::export(callback_interface)]
 pub trait TunnelListener: Send + Sync {
@@ -1166,6 +1213,25 @@ impl Tunnelbar {
             .into_iter()
             .map(Into::into)
             .collect()
+    }
+
+    /// Saves the Forwards of a Kubeport configuration as Forward entries, on demand. `path`: the
+    /// file to read; `None` = where Kubeport keeps it. The file is only read. Entries TunnelBar
+    /// already has are skipped, a name in use gets a suffix, and an entry that cannot be saved is
+    /// in the report. Nothing is started. No file is a report with `found` false, not an error.
+    /// Reads a file: call off the main thread.
+    pub fn import_kubeport(&self, path: Option<String>) -> Result<ImportReportView> {
+        Ok(self
+            .ws
+            .import_kubeport(path.as_deref().map(std::path::Path::new))?
+            .into())
+    }
+
+    /// The import of the first launch: `Some` the one time it runs, `None` every time after. It
+    /// records that it ran whatever it found, so what the user deletes later does not come back.
+    /// Reads a file: call off the main thread.
+    pub fn import_kubeport_on_first_launch(&self) -> Result<Option<ImportReportView>> {
+        Ok(self.ws.import_kubeport_on_first_launch()?.map(Into::into))
     }
 
     /// The app-wide idle timeout; 0 = never.
@@ -1849,5 +1915,74 @@ local_port = 15432
         assert!(facts.remote_backed && facts.unprotected && !facts.in_cluster && !facts.driven);
         assert_eq!(spec_problem(managed, true), Some(SpecProblem::Hostname));
         assert_eq!(idle_choices(), [0, 5, 15, 30, 60, 120]);
+    }
+
+    #[test]
+    fn an_import_report_reaches_swift_as_a_record() {
+        let report = ImportReport {
+            path: "/h/Library/Application Support/Kubeport/config.toml".into(),
+            found: true,
+            added: vec!["pg".into(), "api (Kubeport)".into()],
+            already_present: vec!["redis".into()],
+            invalid: vec![tunnelbar_core::Invalid {
+                name: "broken".into(),
+                reason: "port 0 is not allowed".into(),
+            }],
+            kubeconfig: Some("/h/.kube/work".into()),
+        };
+        assert_eq!(
+            ImportReportView::from(report),
+            ImportReportView {
+                path: "/h/Library/Application Support/Kubeport/config.toml".into(),
+                found: true,
+                added: vec!["pg".into(), "api (Kubeport)".into()],
+                already_present: vec!["redis".into()],
+                invalid: vec![InvalidEntryView {
+                    name: "broken".into(),
+                    reason: "port 0 is not allowed".into()
+                }],
+                kubeconfig: Some("/h/.kube/work".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn an_import_error_reaches_swift_with_the_path_in_its_detail() {
+        let (dir, core) = core_in("import-error");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("kubeport.toml");
+        std::fs::write(&file, "[[forward]\n").unwrap();
+        match core.import_kubeport(Some(file.to_string_lossy().into_owned())) {
+            Err(TunnelbarError::Import { detail }) => {
+                assert!(detail.contains("kubeport.toml"), "{detail}")
+            }
+            other => panic!("{other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn importing_through_the_bridge_by_path_saves_forwards_and_leaves_the_flag_alone() {
+        let (dir, core) = core_in("import-path");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("kubeport.toml");
+        std::fs::write(
+            &file,
+            "[[forward]]\nname = \"pg\"\ncontext = \"c\"\nnamespace = \"db\"\nservice = \"postgres\"\nremote_port = 5432\nidle_timeout = \"never\"\n",
+        )
+        .unwrap();
+        let path = Some(file.to_string_lossy().into_owned());
+        let report = core.import_kubeport(path.clone()).unwrap();
+        assert_eq!(report.added, ["pg"]);
+        let snapshot = core.snapshot();
+        assert_eq!(snapshot.tunnels[0].spec.kind, KindView::Forward);
+        assert_eq!(snapshot.tunnels[0].spec.idle_minutes, Some(0));
+        assert_eq!(core.import_kubeport(path).unwrap().already_present, ["pg"]);
+        assert!(
+            !std::fs::read_to_string(dir.join("config.toml"))
+                .unwrap()
+                .contains("imported_kubeport")
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
