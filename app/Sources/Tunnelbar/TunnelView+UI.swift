@@ -32,23 +32,58 @@ extension TunnelView {
     /// The state in words, then what it is about: never the color alone.
     var subtitle: String {
         if let forward { return forward.state.line(idle: L("state.line", L("state.idle"), target)) }
+        if let line = chainLine { return line }
         switch state {
         case .failed(let detail): return L("state.failedDetail", detail)
         case .starting: return L("state.starting")
-        case .running: return L("state.line", L("state.running"), url ?? spec.target)
+        case .running: return L("state.line", L("state.running"), url ?? served)
         case .idle: return L("state.line", L("state.idle"), target)
         }
     }
 
+    /// `context/namespace/Service` of a tunnel that serves a cluster Service, else the URL it serves.
+    private var served: String {
+        spec.origin.map { "\($0.context)/\($0.namespace)/\($0.resourceName)" } ?? spec.target
+    }
+
     private var target: String {
         switch spec.kind {
-        case .quick: return L("kind.quickTarget", spec.target)
+        case .quick: return L("kind.quickTarget", served)
         case .named where spec.drivenNamed: return L("kind.managedTarget", spec.hostname, spec.target)
         case .named: return L("kind.namedTarget", spec.target)
-        case .managed: return L("kind.managedTarget", spec.hostname, spec.target)
+        case .managed: return L("kind.managedTarget", spec.hostname, served)
         case .forward: return "\(spec.forwardResourceName):\(spec.forwardRemotePort)"
         }
     }
+
+    /// A tunnel that serves a cluster Service starts in two steps, and fails in one of them: the
+    /// hidden Forward connects to the cluster, then `cloudflared` starts. `nil` when the state
+    /// says nothing more than any tunnel's does.
+    private var chainLine: String? {
+        guard spec.origin != nil else { return nil }
+        switch state {
+        case .starting:
+            switch originForward?.state {
+            case .connected?: return L("chain.starting")
+            case .reconnecting(let reason)?: return L("chain.retrying", reason.text)
+            default: return L("chain.connecting")
+            }
+        case .failed:
+            switch originForward?.state {
+            case .error(.portInUse(let port))?:
+                // Managed: the port is kept, so the user changes it. Quick: a new one is picked at each start.
+                let why = spec.kind == .managed ? L("chain.portManaged", String(port)) : L("chain.portQuick", String(port))
+                return L("state.failedDetail", why)
+            case .error(let reason)?: return L("state.failedDetail", L("chain.noCluster", reason.text))
+            case .reconnecting(let reason)?: return L("state.failedDetail", L("chain.timeout", reason.text))
+            default: return nil
+            }
+        case .idle, .running: return nil
+        }
+    }
+
+    /// Lines the row gives to the state: a Forward or a chained tunnel says more than "Running".
+    var rowLines: Int { forward != nil ? 2 : chainLine != nil ? 3 : 1 }
 
     var subtitleColor: Color {
         if case .failed = state { return .red }
@@ -282,7 +317,7 @@ struct EntryRow: View {
                 }
                 Text(entry.stateLine).font(.subheadline)
                     .foregroundStyle(entry.local?.subtitleColor ?? .secondary)
-                    .lineLimit(entry.local?.forward == nil ? 1 : 2).truncationMode(.middle)
+                    .lineLimit(entry.local?.rowLines ?? 1).truncationMode(.middle)
                 if let address = entry.local?.forward?.localAddress {
                     Text(address).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
                 }

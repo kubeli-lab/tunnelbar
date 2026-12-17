@@ -276,3 +276,12 @@
 "form.origin.portHelp" = "TunnelBar keeps this port for the tunnel: its address in Cloudflare points to it. Change it only if another program uses it.";
 "form.origin.portBusy" = "Port %1$@ is already in use on this Mac. Choose another one, or the tunnel will not start.";
 "form.invalid.originTarget" = "Choose the Service or Pod to publish.";
+"chain.connecting" = "Step 1 of 2: connecting to the cluster…";
+"chain.retrying" = "Step 1 of 2: still connecting to the cluster (%1$@)";
+"chain.starting" = "Step 2 of 2: starting the tunnel…";
+"chain.noCluster" = "no connection to the cluster: %1$@";
+"chain.timeout" = "the cluster did not answer in time: %1$@";
+"chain.portManaged" = "port %1$@ is already in use on this Mac. Edit the tunnel and choose another port on this Mac.";
+"chain.portQuick" = "port %1$@ was taken just as the tunnel started. Start it again.";
+"chain.reconnecting" = "Connection to the cluster lost, reconnecting: %1$@";
+"detail.via" = "via %1$@/%2$@/%3$@:%4$@";
