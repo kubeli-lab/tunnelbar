@@ -24,6 +24,9 @@ struct TunnelForm: View {
     @State private var contexts: [String] = []
     @State private var namespaces: [String] = []
     @State private var clusterError: String?
+    @State private var forward = ForwardDraft()
+    /// The name was typed: it no longer follows the Service chosen.
+    @State private var nameTyped = false
     @State private var error: String?
     @State private var busy = false
     /// The id a new tunnel gets, fixed for the life of the form.
@@ -35,6 +38,7 @@ struct TunnelForm: View {
     /// An older Named tunnel the app did not create: only run by name.
     private var legacyNamed: Bool { kind == .named && editing != nil && !(editing?.drivenNamed ?? false) }
     private var managedReady: Bool { model.credentialsReady }
+    private var isForward: Bool { kind == .forward }
 
     // MARK: Validation (what the core would refuse anyway, said before the round trip)
 
@@ -45,17 +49,16 @@ struct TunnelForm: View {
     /// The spec as typed, untrimmed: the core normalizes it and says what is missing.
     private var draft: SpecView {
         SpecView(
-            id: editing?.id ?? newId, name: name, kind: kind, target: target,
-            allowedMail: mails.split(separator: ",").map(String.init), hostname: hostname,
+            id: editing?.id ?? newId, name: name, kind: kind, target: isForward ? "" : target,
+            allowedMail: isForward ? [] : mails.split(separator: ",").map(String.init), hostname: isForward ? "" : hostname,
             accountId: editing?.accountId ?? "", tunnelId: editing?.tunnelId ?? "", zoneId: editing?.zoneId ?? "",
             dnsRecordId: editing?.dnsRecordId ?? "", accessAppId: editing?.accessAppId ?? "",
-            public: isPublic,
-            // The form cannot edit a Forward yet (issue #11): what it has is kept as it is.
-            k8sContext: inCluster || kind == .forward ? context : "",
-            k8sNamespace: inCluster || kind == .forward ? namespace : "",
-            forwardResourceKind: editing?.forwardResourceKind ?? .service,
-            forwardResourceName: editing?.forwardResourceName ?? "",
-            forwardRemotePort: editing?.forwardRemotePort ?? 0, forwardLocalPort: editing?.forwardLocalPort ?? 0,
+            public: !isForward && isPublic,
+            k8sContext: isForward ? forward.context : inCluster ? context : "",
+            k8sNamespace: isForward ? forward.namespace : inCluster ? namespace : "",
+            forwardResourceKind: isForward ? forward.kind : .service,
+            forwardResourceName: isForward ? forward.name : "",
+            forwardRemotePort: isForward ? forward.remote : 0, forwardLocalPort: isForward ? forward.local : 0,
             configPath: editing?.configPath ?? "", idleMinutes: idleChoice)
     }
 
@@ -64,8 +67,10 @@ struct TunnelForm: View {
     private var problem: String? {
         switch specProblem(spec: draft, creating: editing == nil) {
         case .name: return L("form.invalid.name")
-        // Issue #11 gives a Forward's target, context, namespace and port their own messages.
-        case .target, .context, .namespace, .port: return L("form.invalid.target")
+        case .target: return isForward ? L("form.invalid.forwardTarget") : L("form.invalid.target")
+        case .context: return L("form.invalid.context")
+        case .namespace: return L("form.invalid.namespace")
+        case .port: return L("form.invalid.port")
         case .hostname: return L("form.invalid.hostname")
         case .mails: return L("form.invalid.mails")
         case nil: break
@@ -76,6 +81,11 @@ struct TunnelForm: View {
 
     /// Something was typed or changed: leaving would lose it.
     private var isDirty: Bool {
+        if isForward {
+            // The context and namespace are filled in by themselves: only a choice of the user counts.
+            guard let editing else { return !(trimmedName.isEmpty && forward.name.isEmpty && forward.remotePort.isEmpty && forward.localPort.isEmpty) }
+            return trimmedName != editing.name || forward != ForwardDraft(editing) || idleChoice != editing.idleMinutes
+        }
         guard let editing else { return !(trimmedName.isEmpty && trimmedTarget.isEmpty && trimmedHostname.isEmpty && mails.isEmpty) }
         return trimmedName != editing.name || trimmedTarget != editing.target || trimmedHostname != editing.hostname
             || mails.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -95,19 +105,21 @@ struct TunnelForm: View {
     var body: some View {
         Form {
             Section {
-                Text(editing == nil ? L("form.titleNew") : L("form.titleEdit")).font(.headline)
+                Text(title).font(.headline)
                 if editing == nil {
                     Picker(L("form.kind"), selection: $kind) {
                         Text(L("kind.managed")).tag(KindView.managed)
                         Text(L("kind.quick")).tag(KindView.quick)
+                        Text(L("kind.forward")).tag(KindView.forward)
                     }
                     .pickerStyle(.segmented)
                     Text(kindHelp).font(.subheadline).foregroundStyle(.secondary)
                 }
             }
-            if editing == nil { detectedList }
+            if editing == nil && !isForward { detectedList }
             Section {
-                TextField(L("form.name"), text: $name, prompt: Text(L("form.name.prompt"))).disabled(lockedIdentity)
+                TextField(L("form.name"), text: typedName, prompt: Text(isForward ? L("form.name.promptForward") : L("form.name.prompt")))
+                    .disabled(lockedIdentity)
                 fields
             }
             Section { idlePicker }
@@ -127,6 +139,12 @@ struct TunnelForm: View {
             inCluster = editing.inCluster
             context = editing.k8sContext
             namespace = editing.k8sNamespace
+            forward = ForwardDraft(editing)
+            nameTyped = true
+        }
+        // The name follows the Service chosen until it is typed.
+        .onChange(of: forward.name) { _, value in
+            if isForward && !nameTyped { name = value }
         }
         .task { if editing == nil { await model.detect() } }
         .task(id: inCluster) { if inCluster { await loadContexts() } }
@@ -137,12 +155,31 @@ struct TunnelForm: View {
         }
     }
 
+    private var title: String {
+        switch (editing == nil, isForward) {
+        case (true, false): L("form.titleNew")
+        case (false, false): L("form.titleEdit")
+        case (true, true): L("form.titleNewForward")
+        case (false, true): L("form.titleEditForward")
+        }
+    }
+
+    private var saveTitle: String {
+        if editing != nil { return L("form.save") }
+        return isForward ? L("form.createForward") : L("form.create")
+    }
+
+    /// The name field, remembering that it was typed.
+    private var typedName: Binding<String> {
+        Binding(get: { name }, set: { name = $0; nameTyped = true })
+    }
+
     private var kindHelp: String {
         switch kind {
         case .managed: L("form.kindHelp.managed")
         case .named: ""
         case .quick: L("form.kindHelp.quick")
-        case .forward: ""  // Issue #11 adds the Forward form.
+        case .forward: L("form.kindHelp.forward")
         }
     }
 
@@ -187,7 +224,7 @@ struct TunnelForm: View {
                 Button(L("form.openSettings"), action: openSettings)
             }
         case .forward:
-            EmptyView()  // Issue #11 adds the Forward form: nothing to edit yet.
+            ForwardFields(model: model, draft: $forward, sharedWith: model.forwardSharing(port: forward.local, except: editing?.id))
         }
     }
 
@@ -205,12 +242,12 @@ struct TunnelForm: View {
             HStack {
                 if busy {
                     ProgressView().controlSize(.small)
-                    Text(L("form.creating")).font(.subheadline).foregroundStyle(.secondary)
+                    Text(isForward ? L("form.saving") : L("form.creating")).font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button(L("form.cancel")) { isDirty ? (askDiscard = true) : done(nil) }
                     .keyboardShortcut(.cancelAction).disabled(busy)
-                Button(editing == nil ? L("form.create") : L("form.save"), action: save)
+                Button(saveTitle, action: save)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canSave)
             }

@@ -288,6 +288,28 @@ final class TunnelbarModel {
         return try await Task.detached { try core.kubeNamespaces(context: context) }.value
     }
 
+    /// What the Forward form reads from the cluster. The first call starts the Forward engine
+    /// (about half a second); each one reaches the cluster: never on the main thread.
+    func forwardContexts() async throws -> [String] {
+        guard let core else { return [] }
+        return try await Task.detached { try core.forwardContexts() }.value
+    }
+
+    func forwardNamespaces(context: String) async throws -> [String] {
+        guard let core else { return [] }
+        return try await Task.detached { try core.forwardNamespaces(context: context) }.value
+    }
+
+    func forwardTargets(context: String, namespace: String) async throws -> [TargetView] {
+        guard let core else { return [] }
+        return try await Task.detached { try core.forwardTargets(context: context, namespace: namespace) }.value
+    }
+
+    /// The name of another saved Forward that listens on this local port, if there is one.
+    func forwardSharing(port: UInt16, except id: String?) -> String? {
+        tunnels.first { $0.spec.kind == .forward && $0.spec.id != id && $0.spec.forwardLocalPort == port }?.spec.name
+    }
+
     func clusterLogs(_ id: String) async -> [String] {
         guard let core else { return [] }
         return await Task.detached { core.clusterLogs(id: id) }.value
