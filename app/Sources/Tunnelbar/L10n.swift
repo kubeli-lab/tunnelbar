@@ -35,6 +35,9 @@ func describe(_ error: Error) -> String {
     case .Cloudflare(let detail): return L("error.cloudflare", detail)
     case .Network(let detail): return L("error.network", detail)
     case .Install(let detail): return L("error.install", detail)
+    // Nothing calls the Forward lists yet: issue #11 translates the reason and shows it in the form.
+    case .Cluster(let reason): return L("error.kube", String(describing: reason))
+    case .ClusterApi(let detail): return L("error.kube", detail)
     }
 }
 

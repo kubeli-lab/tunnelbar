@@ -50,7 +50,12 @@ struct TunnelForm: View {
             accountId: editing?.accountId ?? "", tunnelId: editing?.tunnelId ?? "", zoneId: editing?.zoneId ?? "",
             dnsRecordId: editing?.dnsRecordId ?? "", accessAppId: editing?.accessAppId ?? "",
             public: isPublic,
-            k8sContext: inCluster ? context : "", k8sNamespace: inCluster ? namespace : "",
+            // The form cannot edit a Forward yet (issue #11): what it has is kept as it is.
+            k8sContext: inCluster || kind == .forward ? context : "",
+            k8sNamespace: inCluster || kind == .forward ? namespace : "",
+            forwardResourceKind: editing?.forwardResourceKind ?? .service,
+            forwardResourceName: editing?.forwardResourceName ?? "",
+            forwardRemotePort: editing?.forwardRemotePort ?? 0, forwardLocalPort: editing?.forwardLocalPort ?? 0,
             configPath: editing?.configPath ?? "", idleMinutes: idleChoice)
     }
 
@@ -59,7 +64,8 @@ struct TunnelForm: View {
     private var problem: String? {
         switch specProblem(spec: draft, creating: editing == nil) {
         case .name: return L("form.invalid.name")
-        case .target: return L("form.invalid.target")
+        // Issue #11 gives a Forward's target, context, namespace and port their own messages.
+        case .target, .context, .namespace, .port: return L("form.invalid.target")
         case .hostname: return L("form.invalid.hostname")
         case .mails: return L("form.invalid.mails")
         case nil: break
@@ -136,6 +142,7 @@ struct TunnelForm: View {
         case .managed: L("form.kindHelp.managed")
         case .named: ""
         case .quick: L("form.kindHelp.quick")
+        case .forward: ""  // Issue #11 adds the Forward form.
         }
     }
 
@@ -179,6 +186,8 @@ struct TunnelForm: View {
                 NoteLabel(text: L("form.drivenNeedsCloudflared"), systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .red)
                 Button(L("form.openSettings"), action: openSettings)
             }
+        case .forward:
+            EmptyView()  // Issue #11 adds the Forward form: nothing to edit yet.
         }
     }
 

@@ -29,6 +29,8 @@ extension TunnelView {
         case .named where spec.drivenNamed: return L("kind.managedTarget", spec.hostname, spec.target)
         case .named: return L("kind.namedTarget", spec.target)
         case .managed: return L("kind.managedTarget", spec.hostname, spec.target)
+        // A plain row for now, from `state`; issue #11 shows the typed `forward` state, pod and reason.
+        case .forward: return forward?.localAddress ?? ""
         }
     }
 
