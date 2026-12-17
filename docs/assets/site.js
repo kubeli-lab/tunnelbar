@@ -18,16 +18,17 @@
       panelHint: "Try it: flip a switch. This is a demo.",
       demoLabel: "Demo of the menu bar panel",
       toggle: (name) => `Run ${name}`,
-      stopped: "Stopped", running: "Running", runningQuick: "Running · temporary address",
+      stopped: "Stopped", running: "Running", runningQuick: "Running · open to anyone with the address",
       runningPublic: "Running · public on purpose",
-      runningForward: "Connected · 127.0.0.1:5432",
+      runningForward: "Connected to postgres-0 · 127.0.0.1:5432",
       idleNote: (m) => `stops after ${m} min without traffic`,
       refused: "Not started: nothing protects this address.",
       protectIt: "Protect it", makePublic: "Make it public",
       protectedNow: "Protected: only you@example.com gets in.",
       idleStopped: "Stopped: no traffic for 30 minutes.",
+      idleStoppedForward: "Stopped: no connection for 30 minutes.",
       wait: "Let 30 minutes pass with no traffic", reset: "Reset the demo",
-      kindQuick: "quick", kindDomain: "domain", kindForward: "forward", noProtection: "no protection",
+      kindQuick: "quick", kindDomain: "domain", kindForward: "local only", noProtection: "no protection",
       flowLabel: "Demo of a visit to a protected tunnel",
       flowProtection: "Access protection", flowOn: "On", flowOff: "Off (public on purpose)",
       flowVisitor: "Visitor", flowAllowed: "alice@example.com (allowed)", flowDenied: "mallory@example.com (not allowed)",
@@ -58,16 +59,17 @@
       panelHint: "Essayez : basculez un interrupteur. C'est une démo.",
       demoLabel: "Démo du panneau de la barre de menus",
       toggle: (name) => `Lancer ${name}`,
-      stopped: "Arrêté", running: "En cours", runningQuick: "En cours · adresse temporaire",
+      stopped: "Arrêté", running: "En cours", runningQuick: "En cours · ouvert à toute personne qui a l'adresse",
       runningPublic: "En cours · public volontairement",
-      runningForward: "Connecté · 127.0.0.1:5432",
+      runningForward: "Connecté à postgres-0 · 127.0.0.1:5432",
       idleNote: (m) => `s'arrête après ${m} min sans trafic`,
       refused: "Non démarré : rien ne protège cette adresse.",
       protectIt: "La protéger", makePublic: "La rendre publique",
       protectedNow: "Protégée : seul vous@example.com entre.",
       idleStopped: "Arrêté : aucun trafic depuis 30 minutes.",
+      idleStoppedForward: "Arrêté : aucune connexion depuis 30 minutes.",
       wait: "Laisser passer 30 minutes sans trafic", reset: "Réinitialiser la démo",
-      kindQuick: "rapide", kindDomain: "domaine", kindForward: "forward", noProtection: "sans protection",
+      kindQuick: "rapide", kindDomain: "domaine", kindForward: "local uniquement", noProtection: "sans protection",
       flowLabel: "Démo d'une visite sur un tunnel protégé",
       flowProtection: "Protection Access", flowOn: "Activée", flowOff: "Désactivée (public volontairement)",
       flowVisitor: "Visiteur", flowAllowed: "alice@example.com (autorisée)", flowDenied: "mallory@example.com (non autorisée)",
@@ -302,7 +304,7 @@
       if (note[t.id]) return { text: note[t.id].text, tone: note[t.id].tone };
       if (t.on) {
         if (t.kind === "forward") return { text: T.runningForward, tone: "ok" };
-        if (t.kind === "quick") return { text: T.runningQuick, tone: "ok" };
+        if (t.kind === "quick") return { text: T.runningQuick, tone: "warn" };
         if (t.guard === "public") return { text: T.runningPublic, tone: "warn" };
         return { text: `${T.running} · ${T.idleNote(IDLE)}`, tone: "ok" };
       }
@@ -364,7 +366,7 @@
     }
 
     wait.addEventListener("click", () => {
-      tunnels.filter((t) => t.on).forEach((t) => { t.on = false; note[t.id] = { text: T.idleStopped, tone: "" }; });
+      tunnels.filter((t) => t.on).forEach((t) => { t.on = false; note[t.id] = { text: t.kind === "forward" ? T.idleStoppedForward : T.idleStopped, tone: "" }; });
       render();
       say(T.panelRunning(running()));
     });

@@ -15,7 +15,8 @@ agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). A vulnerability is no
 ## Set up
 
 You need a Mac (macOS 14 or later), the stable Rust toolchain with `rustfmt` and `clippy`, and Xcode 16 or later
-(Swift 6 tools). `cloudflared` and `kubectl` are not needed to build or to run the tests.
+(Swift 6 tools). `cloudflared` and `kubectl` are not needed to build or to run the tests. Only the
+[live tests](#tests), which are ignored by default, need them.
 
 ```sh
 git clone https://github.com/kubeli-lab/tunnelbar.git && cd tunnelbar
@@ -34,7 +35,10 @@ generated, not committed.
 
 | Where | What it holds |
 | --- | --- |
-| `core/` | The logic, in Rust. `workspace::Workspace` is the interface the app uses: save, start, stop, delete, idle timeout, the Cloudflare account. The other modules are its parts (`api`, `cli`, `k8s`, `process`, `manage`, `idle`, `spec`, `config`, …). |
+| `core/` | The logic, in Rust. `workspace::Workspace` is the interface the app uses: save, start, stop, delete, idle timeout, the Cloudflare account, the Forwards, the import. The other modules are its parts (`api`, `cli`, `k8s`, `process`, `manage`, `idle`, `spec`, `config`, `kubeport`, …). |
+| `core/src/workspace/` | The parts of `Workspace`, one file each: `save`, `lifecycle`, `idle_watch`, `account`, `cluster` (`kubectl`), `forwards` (runs the Forward engine on its own thread), `chain` (a tunnel that serves a cluster Service: a hidden Forward, then `cloudflared`) and `import`. Their tests are the `*_tests.rs` files beside them. |
+| `core/src/forward/` | The Forward engine, kept from Kubeport's: the config shape of a Forward, the typed states and `Reason`s, the `Manager` that keeps Forwards on and finds the pod behind a Service, the `Cluster` seam (the real Kubernetes API client, and an in-memory one for tests), the lists the form reads, the check that a connection comes from your own account, and the login shell's `PATH` and `KUBECONFIG`. It is async; the rest of the core is not. Its session persistence and the parts TunnelBar never calls are gone. |
+| `core/src/kubeport.rs` | Reads a Kubeport configuration and plans which of its Forwards become saved entries. It only reads. |
 | `ffi/` | The UniFFI bridge. It only translates: records for Swift, errors for the UI, a listener for process threads. No logic. |
 | `app/` | The SwiftUI app. It shows what the core decides and never copies a rule: use `specFacts`, `specProblem`, `mergeEntries`, `snapshot()`. |
 | `docs/` | The GitHub Pages site and the user guides (English and French). |
@@ -44,13 +48,27 @@ Two rules come from that split:
 - **A rule belongs in the core.** If Swift needs to know whether a tunnel is protected, in a cluster or valid,
   the core answers and the record carries the answer.
 - **The outside world comes in through `Env`** (API root, `kubectl`, home directory), so a test runs the real
-  code against fakes.
+  code against fakes. A Forward reaches a cluster only through the `Cluster` seam, so the engine tests run
+  against an in-memory cluster.
 
 ## Tests
 
 - Every change in `core/` comes with a test that fails without it. Look at `core/src/workspace/tests.rs`: a fake
   Cloudflare API on a loopback port, a fake `kubectl` script and a temporary directory stand in for the outside
-  world (`core/src/testkit.rs`). Tests never use the network or a real `cloudflared`.
+  world (`core/src/testkit.rs`). `cargo test` never uses the network, a cluster or a real `cloudflared`.
+- Two live tests run against a real cluster and are `#[ignore]`d, so `cargo test` skips them:
+  `core/tests/forward_live.rs` (a Forward, and the lists the form reads) and `core/tests/chain_live.rs` (a Quick
+  tunnel that serves a Service, through a real `cloudflared`). Set `TUNNELBAR_TEST_CONTEXT` to a kubeconfig
+  context in which you may create a throwaway namespace, which the test deletes at the end, then run, for
+  example:
+
+  ```sh
+  TUNNELBAR_TEST_CONTEXT=<context> cargo test --locked -p tunnelbar-core --test forward_live -- --ignored --nocapture
+  ```
+
+  Both need `kubectl`, and a cluster that can run the `caddy:2.10-alpine` image. `chain_live` also needs
+  `cloudflared` where TunnelBar looks for it (Homebrew, or the copy the app downloaded), `curl` and network access
+  to Cloudflare. Without the variable the tests return at once.
 - There are no Swift tests yet. Keep the SwiftUI code thin so the logic stays testable in Rust, and say in the
   pull request how you checked the screen you changed.
 

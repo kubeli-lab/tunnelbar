@@ -13,7 +13,8 @@ alt_lang: fr
 
 Something runs on `localhost:3000` and someone else needs to see it. TunnelBar gives it a public address on
 your own domain, puts a sign-in in front of it, and stops the tunnel when nobody uses it any more. You do it
-from the macOS menu bar, without opening a port on your router.
+from the macOS menu bar, without opening a port on your router. It can also open a port on your Mac that leads to a
+Service of a Kubernetes cluster, and publish nothing at all: that is a [Forward](#forwards).
 
 > **In a hurry?** [Five minutes to a first tunnel](#five-minutes-to-a-first-tunnel) is the short path. The rest
 > of the guide explains each screen, and [Troubleshooting](#troubleshooting) lists the messages you may meet.
@@ -51,33 +52,40 @@ You need a Cloudflare account with a domain on it, and a service that answers on
    addresses you listed get in.
 
 No account at hand? Choose **Quick** in step 4. You get a temporary `trycloudflare.com` address with nothing
-else to set up.
+else to set up. Without allowed e-mails, anyone who has that address can open your service.
 
 ## Concepts
+
+TunnelBar saves three kinds of entry. You choose the kind when you create one: **Domain**, **Quick** or **Forward**.
 
 - **Domain tunnel.** A tunnel created in your Cloudflare account, with a DNS record for the hostname you choose
   and a Cloudflare Access application in front of it. Use it for anything that stays online. TunnelBar refuses
   to start a Domain tunnel that has no Access protection, unless you make it public on purpose.
-- **Quick tunnel.** A throwaway `trycloudflare.com` address. No account needed. Anyone who has the address can
-  use it unless you give allowed e-mails.
+- **Quick tunnel.** A throwaway `trycloudflare.com` address. No account needed, and no Cloudflare Access. Anyone
+  who has the address can open the service, unless you give allowed e-mails: then each visitor needs a one-time
+  code sent to one of them. TunnelBar warns you, in the form and in the window, while no e-mail is set.
 - **Cloudflare Access.** Before a request reaches your service, Cloudflare asks the visitor to sign in with a
   one-time code sent to an allowed e-mail. It needs Zero Trust enabled on the account. The free plan is enough.
-- **Forward.** A port on this Mac that leads to a Service or a Pod of a Kubernetes cluster. It is not published
-  and needs no Cloudflare account. See [Forwards](#forwards).
 - **cloudflared.** The program that carries the traffic. TunnelBar can download it for you.
+
+Domain and Quick are tunnels. The third kind, the Forward, is not: see the glossary below.
 
 ### Glossary
 
+These words mean the same thing everywhere in the app and in this guide.
+
 - **Tunnel.** A public address, served by Cloudflare, that leads to something of yours. Domain and Quick tunnels
-  are tunnels.
+  are tunnels. The app lists Forwards next to them, and a few labels, such as **Add a tunnel**, name both.
 - **Forward.** Local-only access to a Service or a Pod of a Kubernetes cluster: a port on `127.0.0.1` of this
-  Mac. Nothing is published.
+  Mac. Nothing is published, nothing goes through Cloudflare, and no account is needed. See
+  [Forwards](#forwards).
 - **Target.** What a Forward or a tunnel points to. For a Forward it is the Service or the Pod. For a tunnel it
-  is the local address, such as `http://localhost:3000`, or a cluster Service.
+  is the local address, such as `http://localhost:3000` (the field **Local service**), or a cluster Service.
 - **Context.** An entry of your kubeconfig that names a cluster and how to reach it. A Forward, or a tunnel that
-  serves a cluster Service, names the context it uses.
-- **Origin.** What a tunnel serves: a local address, or a Service or Pod of a cluster. The form calls it
-  **Origin**.
+  serves a cluster Service, names the context it uses. The form calls it **Cluster (kubeconfig context)**.
+- **Origin.** What a tunnel serves: a local address, or a Service or Pod of a cluster. The form of a Domain or
+  Quick tunnel calls it **Origin**, with the choices **Local address** and **Kubernetes Service**. A Forward has
+  no origin: it has a target.
 
 ## Install
 
@@ -89,6 +97,9 @@ brew trust kubeli-lab/tap   # Homebrew 7 and later: third-party taps must be tru
 brew install --cask kubeli-lab/tap/tunnelbar
 ```
 
+You can also download `TunnelBar-X.Y.Z.zip` from the
+[latest release](https://github.com/kubeli-lab/tunnelbar/releases/latest) and move `TunnelBar.app` to Applications.
+
 TunnelBar is signed ad hoc and not notarized by Apple. If macOS refuses to open it, run this once:
 
 ```sh
@@ -98,7 +109,11 @@ xattr -dr com.apple.quarantine /Applications/TunnelBar.app
 | To | Run |
 | --- | --- |
 | Update | `brew upgrade --cask tunnelbar` |
-| Remove the app, the settings and the API token file | `brew uninstall --zap --cask tunnelbar` |
+| Remove the app, its saved tunnels and Forwards, the downloaded `cloudflared` and the API token file | `brew uninstall --zap --cask tunnelbar` |
+
+That removes `~/Library/Application Support/Tunnelbar` and `~/.config/tunnelbar`. It does not touch your Cloudflare
+account, the `cloudflared` login in `~/.cloudflared`, your kubeconfig or the Kubeport file. Delete a tunnel in
+TunnelBar first if you also want its DNS record and Access application gone.
 
 You can also [build it from source](#build-from-source).
 
@@ -107,14 +122,16 @@ You can also [build it from source](#build-from-source).
 Open TunnelBar from Applications. A shaker icon appears in the menu bar and a window opens. Nothing is set up
 yet, so the window shows the **Settings** directly. Later, reach them with the gear button or ⌘,.
 
-The settings hold five things, from top to bottom:
+The settings hold these things, from top to bottom:
 
 | Section | What it does |
 | --- | --- |
 | **Cloudflare API token** | The one key TunnelBar needs. See [Create the API token](#create-the-api-token). |
 | **Account** | Appears once a token is saved. Choose the Cloudflare account to use if the token sees several. |
 | **cloudflared** | Leave the field empty to use the copy Homebrew installed, or type another path. The line below reads *Found: …* or *Not found.* |
-| **Stop idle tunnels** | The delay of the [idle timeout](#idle-timeout). |
+| **Stop idle tunnels** | The delay of the [idle timeout](#idle-timeout), for tunnels and Forwards. |
+| **Kubeport** | The button **Import from Kubeport…**. See [Import Forwards from Kubeport](#import-forwards-from-kubeport). |
+| **Existing cloudflared login** | Only when this Mac is already logged in with `cloudflared tunnel login`. See the note below. |
 | **Open at login** | Starts TunnelBar with your session. |
 
 If `cloudflared` is not found, click **Download cloudflared**, then **Download** to confirm. TunnelBar fetches
@@ -181,9 +198,14 @@ Click **+** in the toolbar, or press ⌘N. The form **New tunnel** opens with **
 
 ### Let TunnelBar fill the form
 
-Under **Found on this Mac**, TunnelBar lists the Docker containers that publish a port, the Docker Compose
-services and the Kubernetes Services it finds. Click a line to fill the name, the subdomain and the address.
-You can still change them. A line marked *already exposed* has a tunnel. The arrow button looks again.
+For a Domain or a Quick tunnel, **Found on this Mac** lists the Docker containers that publish a port, the Docker
+Compose services and the Kubernetes Services of your current context. Click a line to fill the name, the
+subdomain and the address. You can still change them. A line marked *already exposed* has a tunnel. The arrow
+button looks again.
+
+A click always fills a Domain tunnel. A Kubernetes line also sets **Where cloudflared runs** to **In Kubernetes**
+(see [Run cloudflared in a cluster](#run-cloudflared-in-a-cluster)); looking for Kubernetes Services needs `kubectl`.
+The list is not shown for a Forward.
 
 ### Fill a Domain tunnel
 
@@ -191,8 +213,9 @@ You can still change them. A line marked *already exposed* has a tunnel. The arr
 | --- | --- |
 | **Name** | What you call it, for example `my-app`. |
 | **Public hostname** | `app.example.com`, on a zone of your account. No `http://`, no spaces. |
-| **Where cloudflared runs** | **On this Mac**, or **In Kubernetes** (see [Kubernetes](#kubernetes)). |
-| **Local service** | The address the tunnel points to, for example `http://localhost:3000`. |
+| **Origin** | **Local address** (the default), or **Kubernetes Service** to serve a Service of a cluster: see [Publish a cluster Service](#publish-a-cluster-service). |
+| **Where cloudflared runs** | With a **Local address**: **On this Mac**, or **In Kubernetes** (see [Run cloudflared in a cluster](#run-cloudflared-in-a-cluster)). |
+| **Local service** | With a **Local address**: the address the tunnel points to, for example `http://localhost:3000`. |
 | **Allowed e-mails** | Who may sign in, separated by commas. `*@example.com` allows a whole domain. |
 | **Public: no Cloudflare Access in front** | Tick it only for a service meant to be open to everyone. |
 | **Stop when idle** | Keep the default, or give this tunnel its own [idle timeout](#idle-timeout). |
@@ -212,16 +235,25 @@ The answer must be a `302` to `cloudflareaccess.com`, never a `200` with your se
 
 ### Fill a Quick tunnel
 
-Choose **Quick**. It needs a **Name** and the **Local service**. Its public address is read from the output of
-`cloudflared` when it starts. You can copy or open it from the window.
+Choose **Quick**. It needs a **Name** and the **Local service**, or an **Origin** of **Kubernetes Service**. Its
+public address is read from the output of `cloudflared` when it starts. You can copy or open it from the window.
 
-**Allowed e-mails** is optional here. Without e-mails, anyone with the address can reach the service.
+**Allowed e-mails** is optional here, and there is no Cloudflare Access in front of a Quick tunnel. Be clear about
+what that means:
+
+- **Without e-mails**, anyone who has the address can open your service, from anywhere on the Internet. The form
+  says so in red while the field is empty: *No e-mail is set, so anyone who has this address can open your
+  service…*. The window says so in orange once the tunnel exists: *Open to anyone who has the address: no e-mail is
+  required.* The warning does not block the tunnel. Publish nothing private this way.
+- **With e-mails**, each visitor first enters a one-time code sent to one of them. The window shows *Visitors need
+  a one-time code sent to: …* in green.
 
 ### Change a tunnel later
 
 Stop the tunnel, then click **Edit**. The buttons are grey while it runs. For a Domain tunnel you can change
-the local service, the allowed e-mails, the public choice and the idle timeout. Its name, its hostname and
-where it runs are fixed: they exist in Cloudflare. To change one of them, delete the tunnel and create another.
+the origin, the allowed e-mails, the public choice and the idle timeout. Its name, its hostname and where
+`cloudflared` runs are fixed: they exist in Cloudflare. To change one of them, delete the tunnel and create
+another. For a Quick tunnel you can also change the name.
 
 ### Protect the service itself
 
@@ -234,16 +266,17 @@ e-mails, keep both lists consistent. Otherwise you pass Access and the service t
 
 | The shaker is | It means |
 | --- | --- |
-| Dimmed | No tunnel runs. |
-| Solid, with a number | That many tunnels run. |
-| Solid, with a red dot | A tunnel failed. |
+| Dimmed | Nothing runs. |
+| Solid, with a number | That many tunnels and Forwards are on, running or starting. |
+| Solid, with a red dot | A tunnel or a Forward failed. |
 
 ### The menu bar panel
 
-Click the shaker. The panel lists **every saved tunnel**. The ones that run or failed come first.
+Click the shaker. The panel lists **every saved tunnel and Forward**. The ones that run or failed come first.
 
-- The **switch** starts or stops the tunnel.
-- The **copy button** appears while a tunnel runs and copies its address.
+- The **switch** starts or stops the entry.
+- The **copy button** appears while a tunnel runs and copies its address. A Forward always has one: it copies
+  `127.0.0.1:<port>`.
 - A click on the **name** opens that tunnel in the window.
 - At the bottom: **Open the window**, the gear for the settings, and **Quit**.
 
@@ -251,13 +284,13 @@ Tunnels that exist only in your Cloudflare account, without a configuration here
 
 ### The window
 
-The sidebar groups the tunnels in three sections, with a **Filter tunnels** field on top that searches names,
-hostnames and addresses.
+The sidebar groups the tunnels and Forwards in three sections, with a **Filter tunnels** field on top that
+searches names, hostnames, addresses and the names of Services and Pods.
 
 | Section | Holds |
 | --- | --- |
-| **Running** | Saved tunnels that run here, or that Cloudflare sees connected from somewhere else. |
-| **Stopped** | The other saved tunnels. |
+| **Running** | Saved tunnels and Forwards that run here, or tunnels that Cloudflare sees connected from somewhere else. |
+| **Stopped** | The other saved tunnels and Forwards. |
 | **In Cloudflare only** | Tunnels of the account that this Mac does not know. They run elsewhere, or come from another tool. You can read their health and routes, not start them. |
 
 Each line carries icons. The shape tells the state, so you never depend on color alone.
@@ -265,28 +298,33 @@ Each line carries icons. The shape tells the state, so you never depend on color
 | Icon | Meaning |
 | --- | --- |
 | Hollow circle | Stopped. |
-| Spinner | Starting. |
+| Spinner | Starting. A Forward that is reconnecting shows it too. |
 | Green disc | Running. |
-| Red triangle | Failed. The line below says why. |
+| Red triangle | Failed. The line below says why. A Forward in *Error* shows it. |
 | Laptop | Saved on this Mac. Its color follows the process: grey stopped, yellow starting, green running, red failed. |
 | Box | `cloudflared` runs as a pod in a Kubernetes cluster. |
 | Cloud | Exists in your Cloudflare account. Its color is the health Cloudflare reports: green *healthy*, orange *degraded*, red *down*, grey *never connected*. |
 | Timer | A Quick tunnel: it exists only while it runs. |
-| Plug and **Local only** | A Forward: it answers on this Mac only and publishes nothing. |
+| Plug and **Local only** | A Forward: it answers on this Mac only and publishes nothing. Its color follows its state, like the laptop. |
 
 A stopped Domain tunnel shows a red cloud. That is normal: *down* means no `cloudflared` is connected.
 
 Select a tunnel to see its detail:
 
 - its state and address, with buttons to **copy the address** or **open it in the browser**;
-- who gets in: *Protected by Cloudflare Access: …* with the e-mails, *Public: no Cloudflare Access in front*,
-  or *No Access protection: this tunnel will not start* with a **Protect…** button;
+- who gets in. For a Domain tunnel: *Protected by Cloudflare Access: …* with the e-mails, *Public: no Cloudflare
+  Access in front*, or *No Access protection: this tunnel will not start* with a **Protect…** button. For a Quick
+  tunnel: *Open to anyone who has the address: no e-mail is required.* or *Visitors need a one-time code sent to: …*;
+- for a tunnel that serves a cluster Service, *via context/namespace/Service:port*;
 - when it will stop for lack of traffic;
 - the health and the routes that Cloudflare publishes;
 - the **Logs**, with **Copy log** to paste them in a bug report.
 
+A Forward shows its state, the Service or Pod it reaches, its namespace and cluster, its address, *Answers on this
+Mac only: nothing is published and no one else can reach it.* and the idle countdown. It has no log of its own.
+
 **Start** and **Stop** are at the top right. **Edit** and **Delete…** are under the details, and work on a
-stopped tunnel only.
+stopped tunnel or Forward only.
 
 ### Delete a tunnel
 
@@ -296,7 +334,8 @@ stopped tunnel only.
 - **Remove from the list only** forgets the tunnel on this Mac and leaves Cloudflare untouched. The tunnel then
   shows under **In Cloudflare only**.
 
-A Quick tunnel has nothing in Cloudflare, so it only offers **Remove from the list only**.
+A Quick tunnel has nothing in Cloudflare, so it has no **Delete…**: a button **Remove from the list only** takes
+its place, with no question asked. A Forward asks once, with **Delete**, and changes nothing in the cluster.
 
 ### Shortcuts
 
@@ -310,33 +349,56 @@ A Quick tunnel has nothing in Cloudflare, so it only offers **Remove from the li
 
 ### Quit
 
-Quitting stops every tunnel the app started on this Mac. Tunnels that run in a cluster keep running. The panel
-button reads **Quit and stop tunnels** when something would be stopped. Use it, or ⌘Q, rather than killing
+Quitting stops every tunnel and every Forward the app started on this Mac. A tunnel that serves a cluster Service
+stops `cloudflared` first, then its Forward. Tunnels that run in a cluster (**In Kubernetes**) keep running. The
+panel button reads **Quit and stop tunnels** when something would be stopped. Use it, or ⌘Q, rather than killing
 the app: a killed app leaves its `cloudflared` running with nobody tracking it.
 
 Closing the window does not quit. TunnelBar stays in the menu bar.
 
 ## Idle timeout
 
-A running tunnel that carries no request stops by itself: after 30 minutes by default. A forgotten tunnel is
+A running tunnel or Forward that nobody uses stops by itself: after 30 minutes by default. A forgotten tunnel is
 an open door, so TunnelBar closes it for you.
 
-- **For all tunnels:** in the settings, **Stop idle tunnels** offers *Never* and 5, 15, 30, 60 or 120 minutes.
-- **For one tunnel:** in its form, **Stop when idle** replaces the global delay for that tunnel only.
+- **For everything:** in the settings, **Stop idle tunnels** offers *Never* and 5, 15, 30, 60 or 120 minutes.
+- **For one tunnel or Forward:** in its form, **Stop when idle** replaces the global delay for that entry only.
 
-The detail of a running tunnel says which delay applies. A tunnel stopped this way leaves the message *Stopped
-for lack of traffic*.
+The detail of a running entry says which delay applies. An entry stopped this way leaves the message *Stopped for
+lack of traffic: …* with its name. The message stays until you dismiss it. What counts as "unused" depends on the
+kind:
 
-TunnelBar reads the `cloudflared` metrics every 30 seconds. A long-lived connection, such as a WebSocket,
-counts as traffic. If the metrics cannot be read, the tunnel is never stopped. Idle stopping only works while
-TunnelBar is running, including for tunnels in a cluster.
+| Kind | Stops when | Looked at |
+| --- | --- | --- |
+| Domain or Quick tunnel | `cloudflared` carries no request for the whole delay. A long-lived connection, such as a WebSocket, counts as traffic. | The `cloudflared` metrics, every 30 seconds. If they cannot be read, the tunnel is never stopped. |
+| Tunnel that serves a cluster Service | The same rule, on the traffic of `cloudflared`. The Forward inside has no delay of its own: both stop together. | The same. |
+| Domain tunnel **In Kubernetes** | The same rule, on the pod. | The pod's metrics, through `kubectl`. |
+| Forward | No connection is open to its local port for the whole delay. The delay starts again each time the last connection closes, and an open connection, such as a database session, keeps the Forward on. | TunnelBar itself. The detail counts the minutes left: *Switches off in N min unless a connection opens*. |
+
+Idle stopping only works while TunnelBar is running, including for tunnels in a cluster.
 
 ## Kubernetes
+
+TunnelBar uses a cluster in three ways. Pick the one that matches what you want.
+
+| You want | Use | Needs |
+| --- | --- | --- |
+| A public address for a Service, with `cloudflared` running as a pod in the cluster | [Run cloudflared in a cluster](#run-cloudflared-in-a-cluster) | A Domain tunnel, so a Cloudflare token, and `kubectl` |
+| A public address for a Service, with `cloudflared` running on this Mac | [Publish a cluster Service](#publish-a-cluster-service) | A Domain tunnel (a token) or a Quick tunnel (nothing). No `kubectl` |
+| A port on this Mac, for you only, that reaches a Service or a Pod | [Forwards](#forwards) | Nothing from Cloudflare. No `kubectl` |
+
+Forwards and published Services read your kubeconfig themselves, so they do not need `kubectl`. They use the
+`KUBECONFIG` and the `PATH` of your login shell, which TunnelBar reads once when it starts. That is where a login
+plugin such as `aws` or `gke-gcloud-auth-plugin` is found, because an app opened from Finder or at login does not
+inherit your shell. After you change `KUBECONFIG` in your shell profile, restart TunnelBar.
+
+### Run cloudflared in a cluster
 
 A Domain tunnel can run in a cluster instead of on this Mac. The pod keeps running when the Mac is off, and
 nothing is exposed on the Mac.
 
-In the form, set **Where cloudflared runs** to **In Kubernetes**, then choose:
+In the form, keep **Origin** on **Local address**, set **Where cloudflared runs** to **In Kubernetes**, then
+choose:
 
 - **Cluster (kubeconfig context)**: *Current context*, or one of your contexts;
 - **Namespace**: the one where the service lives;
@@ -346,35 +408,67 @@ TunnelBar then creates, through `kubectl`, a `cloudflared` Deployment named `tun
 `tunnelbar-<id>-token` in that namespace. The run token goes through standard input into the Secret and is
 never on a command line. **Stop** scales the Deployment down to zero. The **Logs** show the pod's own output.
 
-`kubectl` must be installed and its context reachable.
+`kubectl` must be installed and its context reachable. Without it the form says *kubectl is not installed:
+TunnelBar drives the cluster through it.*
+
+### Publish a cluster Service
+
+A Domain or a Quick tunnel can serve a Service of a cluster, or one of its Pods, instead of a local address. In
+the form, set **Origin** to **Kubernetes Service**. The address field goes away and the cluster fields of a
+Forward take its place: **Cluster (kubeconfig context)**, **Namespace**, **Service or Pod** and **Port in the
+cluster**. They are read from the cluster and behave as they do for a [Forward](#forwards). Set **Origin** back to
+**Local address** to remove the Service from the tunnel.
+
+When you start the tunnel, TunnelBar first opens a Forward to the Service, then starts `cloudflared` on its port.
+This Forward is internal: it is not in the list, and it stops when the tunnel stops. While the tunnel starts, its
+line says **Step 1 of 2** while it connects to the cluster and **Step 2 of 2** while `cloudflared` starts. The
+Forward has 20 seconds to connect. If the cluster cannot be reached in time, or the Forward fails, the tunnel
+stops with *Failed:* and the reason, for example *no connection to the cluster: …* or *the cluster did not answer
+in time: …*. See [Troubleshooting](#troubleshooting) for the reasons. The public address, the Access protection,
+the idle timeout, **Edit** and **Delete…** work as for any tunnel. A Forward that reconnects while the tunnel runs
+does not stop it, and the window says so: *Connection to the cluster lost, reconnecting: …*.
+
+`cloudflared` runs on this Mac for such a tunnel, so a Domain tunnel cannot also run **In Kubernetes**: the form
+hides that choice once a Service is chosen.
+
+A Quick tunnel takes a free port on this Mac at each start. A Domain tunnel keeps one port, because the address
+that points to it is stored in Cloudflare. TunnelBar chooses it when the tunnel is saved and never asks for it
+when you create the tunnel. When you edit the tunnel, the form shows it as **Port on this Mac** with a **Change**
+button. If another program uses the port when the tunnel starts, the tunnel fails with *port … is already in use
+on this Mac. Edit the tunnel and choose another port on this Mac.* For a Quick tunnel, the same failure reads *port
+… was taken just as the tunnel started. Start it again.*
 
 ## Forwards
 
 A Forward opens a port on this Mac that leads to a Service or a Pod of a Kubernetes cluster, for example to
 reach a database from a tool on your Mac. It is not a tunnel: nothing goes through Cloudflare and nothing is
-published. The port listens on `127.0.0.1`, so only this Mac can use it. A Forward needs no API token, no
-Access e-mails and no hostname, and it works without a Cloudflare account.
+published. The port listens on `127.0.0.1`, and only programs run by your own account can connect to it: another
+account on the Mac is refused. A Forward needs no API token, no Access e-mails, no hostname and no `kubectl`, and
+it works without a Cloudflare account.
 
-To create one, press ⌘N and choose **Forward**. Then choose:
+To create one, press ⌘N and choose **Forward**. The form is called **New Forward**. Then choose:
 
 - **Cluster (kubeconfig context)**, then **Namespace**: both lists come from your kubeconfig and the cluster.
-  When you have several contexts, you choose one;
+  When you have several contexts, you choose one; with a single context it is chosen for you. The namespace
+  starts on `default`, or on the first one the cluster lists;
 - **Service or Pod**: Services come first, then Pods. Choosing a Service fills **Port in the cluster**, and the
   list button next to it offers the other ports of that Service;
 - **Port on this Mac**: optional. When it is empty, the port of the cluster is used.
 
 **Name** starts as the name of the Service and can be changed. The form warns when another saved Forward, or
 another program on this Mac, already uses the local port. If the cluster cannot be reached, the form says why
-and the fields become text fields: you can still type or edit a Forward.
+and the fields become text fields: you can still type or edit a Forward. **Try again** reads the cluster again.
+**Stop when idle** works as for a tunnel: see [Idle timeout](#idle-timeout).
 
 A Forward has a **switch** in the panel, like a tunnel, and the same **Start** and **Stop** in the window. Its
 line says what it does: *Connected to* the pod, *Reconnecting:* with the reason (TunnelBar tries again by
-itself), or *Error:* with the reason (fix it, then switch the Forward off and on again). The copy button gives
-`127.0.0.1:<port>`. The window also shows the cluster, the namespace and the target.
+itself), or *Error:* with the reason (fix it, then switch the Forward off and on again: an Error Forward still
+counts as switched on, and the menu bar icon shows the red dot). The copy button gives `127.0.0.1:<port>`. The
+window also shows the cluster, the namespace and the target.
 
-A Forward stops by itself when no connection is opened for the whole idle delay (see [Idle timeout](#idle-timeout)):
-its detail counts the minutes left. Starting a Forward switches off another one that uses the same local port.
-In both cases TunnelBar leaves a message that names the Forward. Quitting the app stops every Forward.
+A Forward stops by itself when no connection has been open for the whole idle delay: its detail counts the minutes
+left. Starting a Forward switches off another one that uses the same local port. In both cases TunnelBar leaves a
+message that names the Forward. Quitting the app stops every Forward.
 
 **Edit** and **Delete…** work on a stopped Forward only. Deleting a Forward removes it from TunnelBar and changes
 nothing in the cluster.
@@ -386,58 +480,36 @@ Forwards instead of you creating them again.
 
 - **Where it looks.** `~/Library/Application Support/Kubeport/config.toml`. When only the folder of an earlier
   Kubeport (`k8s_forwarder`) exists, it reads the file there.
-- **Read only.** TunnelBar never changes, moves or deletes the Kubeport file.
+- **Read only.** TunnelBar never changes, moves or deletes the Kubeport file. It reads each `[[forward]]` table.
 - **When.** Once, the first time TunnelBar starts, and each time you click **Import from Kubeport…** in the
-  **Settings**. The first start records that it ran, even when it found no file. A Forward you delete later does
-  not come back, and installing Kubeport later changes nothing until you click the button.
+  **Settings**. The first start records, in `config.toml`, that it ran, even when it found no file. A Forward you
+  delete later does not come back, and installing Kubeport later changes nothing until you click the button.
 - **What you get.** One stopped Forward for each entry, with its context, namespace, Service or Pod, ports and
-  idle delay. Nothing starts and nothing goes to Cloudflare. A notice says how many came in, and the button says
-  what it did.
+  idle delay. Nothing starts and nothing goes to Cloudflare. The first start shows a notice (*Imported 3 Forwards
+  from Kubeport*). The button shows what it did, as *Forwards added: N*, *Already in TunnelBar: N* and *Not
+  imported: …*, or *No Kubeport configuration found at … Nothing to import.*
 - **Duplicates.** An entry with the same context, namespace, target and ports as a Forward you already have is
   skipped, so importing twice adds nothing the second time. A name already in use gets a suffix, as in
   `db (Kubeport)`. Two Forwards that share a local port are both imported. Only one of them can run at a time.
 - **Entries that cannot be imported.** An entry TunnelBar cannot save, for example one with an empty context, is
   listed with the reason, and the others still come in. A file that is not valid TOML stops the import with an
   error that names the file.
-- **Idle delay.** A Forward with its own `idle_timeout` keeps it. One without follows the idle timeout of
-  TunnelBar, not the default of the Kubeport file.
-- **kubeconfig.** TunnelBar reads the kubeconfig of your login shell. When the Kubeport file names its own
-  `kubeconfig`, the notice says so: check that the contexts exist in yours.
-
-### Publish a cluster Service
-
-A Domain or a Quick tunnel can serve a Service of a cluster, or one of its Pods, instead of a local address. In
-the form, set **Origin** to **Kubernetes Service**. The address field goes away and the cluster fields of a
-Forward take its place: **Cluster (kubeconfig context)**, **Namespace**, **Service or Pod** and **Port in the
-cluster**. They are read from the cluster and behave as they do for a Forward. Set **Origin** back to **Local
-address** to remove the Service from the tunnel.
-
-When you start the tunnel, TunnelBar first opens a Forward to the Service, then starts `cloudflared` on its port.
-This Forward is internal: it is not in the list, and it stops when the tunnel stops. While the tunnel starts, its
-line says **Step 1 of 2** while it connects to the cluster and **Step 2 of 2** while `cloudflared` starts. If the
-cluster cannot be reached, or the Forward fails, the tunnel stops with *Failed:* and the reason. The window
-shows the Service as *via context/namespace/Service:port*. The public address, the Access protection, the idle
-timeout, **Edit** and **Delete…** work as for any tunnel. A Forward that reconnects while the tunnel runs does
-not stop it, and the window says so.
-
-`cloudflared` runs on this Mac for such a tunnel, so a Domain tunnel cannot also run **In Kubernetes**: the form
-hides that choice once a Service is chosen.
-
-A Quick tunnel takes a free port on this Mac at each start. A Domain tunnel keeps one port, because the address
-that points to it is stored in Cloudflare. TunnelBar chooses it when the tunnel is saved and never asks for it
-when you create the tunnel. When you edit the tunnel, the form shows it with a **Change** button. If another
-program uses the port when the tunnel starts, the tunnel fails with *port … is already in use*: edit the tunnel
-and choose another port. For a Quick tunnel, the same message means that the port was taken just as the tunnel
-started: start it again.
+- **Idle delay.** A Forward with its own `idle_timeout` keeps it, `"never"` included. One without follows the
+  idle timeout of TunnelBar (30 minutes unless you changed it). A Kubeport file with no setting never stops a
+  Forward, so an imported Forward can now switch off after 30 idle minutes. Set **Stop when idle** to *Never* on
+  it, or in the settings, if you do not want that.
+- **kubeconfig.** TunnelBar reads the kubeconfig of your login shell and does not follow a `kubeconfig` key of the
+  Kubeport file. When the file has one, the notice says so: check that the contexts exist in yours.
 
 ## Where things are stored
 
 | What | Where |
 | --- | --- |
-| Tunnels and settings | `~/Library/Application Support/Tunnelbar/config.toml` (override with `TUNNELBAR_CONFIG`) |
+| Tunnels, Forwards and settings | `~/Library/Application Support/Tunnelbar/config.toml` (override with `TUNNELBAR_CONFIG`) |
 | API token | `~/.config/tunnelbar/token`, mode 0600 in a 0700 folder |
 | Downloaded `cloudflared` | `~/Library/Application Support/Tunnelbar/bin/cloudflared` |
 | Kubeport configuration, read by the [import](#import-forwards-from-kubeport) and never written | `~/Library/Application Support/Kubeport/config.toml` |
+| Kubeconfig, read for Forwards and published Services and never written | The `KUBECONFIG` of your login shell, else `~/.kube/config` |
 
 The token is in a file because the macOS Keychain asked for the login password at every read of an app signed
 ad hoc. The cost is that any process running as your user can read the file. Do not put `~/.config` in a
@@ -456,13 +528,25 @@ token per call and never stores it, logs it or puts it in an error message.
 | *Enter at least one e-mail, or tick Public.* | The form will not create a Domain tunnel that nothing protects. Do one or the other. |
 | *No Access protection: this tunnel will not start*, or *This tunnel has nothing in front of it* | Click **Protect…** and give the allowed e-mails, or make the tunnel public on purpose. |
 | *cloudflared not found* | Open the settings and click **Download cloudflared**, or type the path of your own copy. |
-| **Edit** and **Delete…** are grey | *Stop the tunnel first.* Both work on a stopped tunnel only. |
+| **Edit** and **Delete…** are grey | *Stop the tunnel first.* or *Switch the Forward off first.* Both work on a stopped tunnel or Forward only. |
 | *Saved. Restart the tunnel to apply it.* | The change is stored. Stop the tunnel and start it again. |
 | Red cloud while the tunnel runs | Cloudflare reports health a few seconds late. TunnelBar reads it again 6 and 14 seconds after a start or a stop. Press ⌘R. If it stays red, read the tunnel's **Logs**. |
 | The hostname answers 404 | The tunnel only has its catch-all rule (`* → http_status:404`, which Cloudflare always adds last). The hostname rule is missing: edit the tunnel and save it. |
 | *Nothing found* under **Found on this Mac** | No Docker container publishes a port and no Kubernetes Service answers. Fill the form by hand. |
 | *The Kubeport configuration cannot be imported* | The file is not valid TOML, or cannot be read. The message names it and says where. Fix it, then click **Import from Kubeport…** in the settings. |
-| *kubectl is not installed* | TunnelBar drives the cluster through `kubectl`. Install it, then reopen the form. |
+| *kubectl is not installed* | Only a Domain tunnel **In Kubernetes**, and the Kubernetes lines of **Found on this Mac**, use `kubectl`. Install it, then reopen the form. Forwards and published Services do not need it. |
+| *No e-mail is set, so anyone who has this address can open your service…* in a Quick tunnel form | A Quick tunnel has no Cloudflare Access. Add allowed e-mails to require a one-time code, or publish nothing private through it. The warning does not stop you from creating the tunnel. |
+| *Stopped for lack of traffic: …* | The idle timeout stopped that tunnel or Forward. Start it again. Change the delay in the settings or in its form. |
+| *“A” was switched off: “B” uses the same local port.* | Two Forwards listen on the same port, and only one can run. Starting B stopped A. Give one of them another **Port on this Mac**. |
+| *Cannot reach the cluster: …*, *API unreachable: …*, *no connection to the cluster: …* or *the cluster did not answer in time: …* | The cluster does not answer: VPN down, cluster stopped, wrong endpoint or an expired login. A Forward shows *Reconnecting:* and tries again by itself. A tunnel gives up after 20 seconds. Check that `kubectl --context <name> get ns` works in your terminal, then start again. |
+| *context … is not in the kubeconfig* | The Forward or tunnel names a context that TunnelBar does not find. It reads the kubeconfig of your login shell, once at start: check the name, and restart TunnelBar after you change `KUBECONFIG`. Edit the entry and pick an existing context. |
+| *kubeconfig: …* | The kubeconfig cannot be read or its login plugin failed. The text after the colon says why. Check that the plugin (`aws`, `gke-gcloud-auth-plugin`…) is on the `PATH` of your login shell. |
+| *Service … not found* | The Service does not exist in that namespace. Edit the Forward and choose it from the list again. |
+| *pod … not found or not Ready*, *no Ready pod* or *looking for a Ready pod* | The Service or Pod has no pod that is Ready yet. The Forward waits and connects by itself when one is. |
+| *ExternalName Service: no pods behind it* or *Service without selector: no pods behind it* | A Forward goes to a pod, and this Service has none. Choose the Pod directly, or another Service. |
+| *the Service does not expose port …* or *invalid targetPort …* | **Port in the cluster** is not a port of that Service. Use the list button next to it. |
+| *port … already in use* | Another program already listens on that port of this Mac. Edit the Forward and choose another **Port on this Mac**. For a tunnel that serves a cluster Service, see [Publish a cluster Service](#publish-a-cluster-service). |
+| *access denied: …* or *authentication failed: …* | The cluster refused your user (HTTP 403 or 401): it may not read Services and Pods or open a port-forward in that namespace, or its login expired. Fix the rights or log in again with your usual tool, then switch the Forward off and on. TunnelBar does not retry these. |
 | The Dock shows a blank icon | macOS cached an old icon after a rebuild. Run `lsregister -f` on the app and `killall Dock`. |
 | macOS asks for the password at every launch | Only the old Keychain version did. This version no longer uses the Keychain. |
 
