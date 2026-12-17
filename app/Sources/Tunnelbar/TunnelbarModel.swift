@@ -71,6 +71,10 @@ final class TunnelbarModel {
     private(set) var cloudflaredDownloaded = false
     private(set) var installing = false
     private(set) var installError: String?
+    /// The import of Kubeport's Forwards that the user asked for in Settings is running.
+    private(set) var importing = false
+    /// What the last import asked for in Settings said, kept to show beside its button.
+    private(set) var importResult: Notice?
     private(set) var notice: Notice?
     /// Set by the panel, consumed by the window once it has moved there.
     var windowTarget: WindowTarget?
@@ -98,6 +102,7 @@ final class TunnelbarModel {
         }
         reload()
         refreshRemote()
+        importOnFirstLaunch()
     }
 
     private func rebuildEntries() {
@@ -521,6 +526,42 @@ final class TunnelbarModel {
                 installing = false
                 installError = describe(error)
             }
+        }
+    }
+
+    // MARK: Kubeport import
+
+    /// The first time the app runs, the Forwards of a Kubeport configuration come in. The core
+    /// remembers it ran, so this does nothing on the next launches. It reads a file: not on the
+    /// main thread. Nothing is shown when nothing came in.
+    private func importOnFirstLaunch() {
+        guard let core else { return }
+        Task {
+            do {
+                guard let report = try await Task.detached(operation: { try core.importKubeportOnFirstLaunch() }).value
+                else { return }
+                reload()
+                if let text = report.launchNotice { showSticky(text) }
+            } catch {
+                showError(describe(error))
+            }
+        }
+    }
+
+    /// The button in Settings: the same import, on demand, and what it did.
+    func importKubeport() {
+        guard let core, !importing else { return }
+        importing = true
+        importResult = nil
+        Task {
+            do {
+                let report = try await Task.detached { try core.importKubeport(path: nil) }.value
+                importResult = Notice(text: report.summary, isError: false)
+            } catch {
+                importResult = Notice(text: describe(error), isError: true)
+            }
+            importing = false
+            reload()
         }
     }
 

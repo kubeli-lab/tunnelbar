@@ -286,3 +286,15 @@
 "chain.portQuick" = "port %1$@ was taken just as the tunnel started. Start it again.";
 "chain.reconnecting" = "Connection to the cluster lost, reconnecting: %1$@";
 "detail.via" = "via %1$@/%2$@/%3$@:%4$@";
+"settings.import" = "Kubeport";
+"settings.importButton" = "Import from Kubeport…";
+"settings.importNote" = "Copies the Forwards of an existing Kubeport configuration into TunnelBar. The Kubeport file is only read, never changed. A Forward that is already here is skipped. TunnelBar does this once, at first launch.";
+"import.noFile" = "No Kubeport configuration found at %1$@. Nothing to import.";
+"import.added" = "Forwards added: %1$@";
+"import.already" = "Already in TunnelBar: %1$@";
+"import.invalid" = "Not imported: %1$@";
+"import.empty" = "The Kubeport configuration has no Forward. Nothing to import.";
+"import.kubeconfig" = "The Kubeport file uses its own kubeconfig (%1$@). TunnelBar uses the one of your login shell: check that the contexts exist there.";
+"message.importedOne" = "Imported 1 Forward from Kubeport";
+"message.importedMany" = "Imported %1$@ Forwards from Kubeport";
+"message.importInvalid" = "Not imported: %1$@. Details in Settings, Import from Kubeport.";
