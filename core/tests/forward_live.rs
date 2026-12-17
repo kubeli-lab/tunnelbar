@@ -1,5 +1,5 @@
-//! A Forward against a real cluster. It creates a namespace, so it runs only when
-//! `TUNNELBAR_TEST_CONTEXT` names the kubeconfig context to use:
+//! A Forward, and the lists the creation form reads, against a real cluster. Each test creates a
+//! namespace, so they run only when `TUNNELBAR_TEST_CONTEXT` names the kubeconfig context to use:
 //!
 //! ```sh
 //! TUNNELBAR_TEST_CONTEXT=orbstack cargo test --locked -p tunnelbar-core \
@@ -15,8 +15,11 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tunnelbar_core::workspace::RunState;
-use tunnelbar_core::{Env, ForwardTarget, K8s, Kind, Resource, TunnelSpec, Workspace};
+use tunnelbar_core::forward::{Reason, Target};
+use tunnelbar_core::workspace::{DiscoveryError, RunState};
+use tunnelbar_core::{
+    Env, ForwardTarget, K8s, Kind, Resource, TunnelSpec, Workspace, WorkspaceError,
+};
 
 /// Serves its own pod name on port 8080: `hostname` is the pod's name in Kubernetes.
 const MANIFEST: &str = r#"
@@ -61,6 +64,22 @@ struct Cluster {
 }
 
 impl Cluster {
+    /// The context named by `TUNNELBAR_TEST_CONTEXT` and a namespace of its own, which exists
+    /// only for as long as this value does. `None` when the variable is not set.
+    fn create() -> Option<Self> {
+        let Ok(context) = std::env::var("TUNNELBAR_TEST_CONTEXT") else {
+            eprintln!("TUNNELBAR_TEST_CONTEXT is not set: nothing to do");
+            return None;
+        };
+        // Built before the namespace exists: a failure half way still deletes it.
+        let cluster = Cluster {
+            namespace: namespace_name(),
+            context,
+        };
+        cluster.kubectl(&["create", "namespace", &cluster.namespace], None);
+        Some(cluster)
+    }
+
     /// `kubectl` on this context only, with the arguments given and nothing implicit.
     fn kubectl(&self, args: &[&str], input: Option<&str>) -> String {
         let mut child = Command::new("kubectl")
@@ -189,16 +208,9 @@ fn wait_for<T>(what: &str, limit: Duration, mut probe: impl FnMut() -> Option<T>
 #[test]
 #[ignore = "needs a cluster: set TUNNELBAR_TEST_CONTEXT"]
 fn a_forward_reaches_a_deployment_and_follows_its_pod() {
-    let Ok(context) = std::env::var("TUNNELBAR_TEST_CONTEXT") else {
-        eprintln!("TUNNELBAR_TEST_CONTEXT is not set: nothing to do");
+    let Some(cluster) = Cluster::create() else {
         return;
     };
-    // Created before the namespace exists: a failure half way still deletes it.
-    let cluster = Cluster {
-        namespace: namespace_name(),
-        context,
-    };
-    cluster.kubectl(&["create", "namespace", &cluster.namespace], None);
     cluster.kubectl(
         &[
             "apply",
@@ -286,5 +298,63 @@ fn a_forward_reaches_a_deployment_and_follows_its_pod() {
     wait_for("the port is free", Duration::from_secs(5), || {
         TcpStream::connect(("127.0.0.1", local_port)).err()
     });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+#[ignore = "needs a cluster: set TUNNELBAR_TEST_CONTEXT"]
+fn the_form_lists_the_real_contexts_namespaces_and_services() {
+    let Some(cluster) = Cluster::create() else {
+        return;
+    };
+    // A Service with a selector and no pod behind it is still offered: its pods come and go.
+    cluster.in_namespace(&["create", "service", "clusterip", "web", "--tcp=80:8080"]);
+
+    let dir = std::env::temp_dir().join(format!("tunnelbar-live-form-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ws = Workspace::open(Env::system(Some(dir.join("config.toml"))), Arc::new(|| {})).unwrap();
+
+    // The first question starts the engine thread, which asks the login shell for its environment.
+    let started = Instant::now();
+    let contexts = ws.forward_contexts().unwrap();
+    let first = started.elapsed();
+    assert!(
+        contexts.contains(&cluster.context),
+        "{contexts:?} lacks {}",
+        cluster.context
+    );
+    let started = Instant::now();
+    let namespaces = ws.forward_namespaces(&cluster.context).unwrap();
+    let namespaces_took = started.elapsed();
+    assert!(
+        namespaces.contains(&cluster.namespace),
+        "{namespaces:?} lacks {}",
+        cluster.namespace
+    );
+    let started = Instant::now();
+    let targets = ws
+        .forward_targets(&cluster.context, &cluster.namespace)
+        .unwrap();
+    let targets_took = started.elapsed();
+    let web = targets
+        .iter()
+        .find(|t| t.target == Target::Service("web".into()))
+        .unwrap_or_else(|| panic!("no Service web in {targets:?}"));
+    assert!(
+        web.ports.iter().any(|p| p.port == 80),
+        "no port 80 in {web:?}"
+    );
+    eprintln!(
+        "first question (contexts, starts the engine): {first:?}; namespaces: {namespaces_took:?}; \
+         targets: {targets_took:?}"
+    );
+
+    match ws.forward_namespaces("tunnelbar-no-such-context") {
+        Err(WorkspaceError::Discovery(DiscoveryError::Cluster(Reason::ContextMissing {
+            ..
+        }))) => {}
+        other => panic!("an unknown context must be refused, got {other:?}"),
+    }
     let _ = std::fs::remove_dir_all(dir);
 }

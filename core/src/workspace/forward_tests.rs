@@ -8,8 +8,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::forward::catalog::{PortChoice, TargetChoice};
 use crate::forward::cluster::memory::{MemoryCluster, pod, service};
-use crate::forward::{IdleTimeout, Target, test_port};
+use crate::forward::{IdleTimeout, RealState, Reason, Target, test_port};
 use crate::spec::{ForwardTarget, K8s, Resource};
 use crate::testkit::{Seen, fake_api, ok};
 
@@ -179,7 +180,10 @@ fn starting_a_forward_opens_its_local_port_and_stopping_it_closes_it() {
     assert_eq!(summary.global, GlobalState::Active);
     assert_eq!(summary.running, 1);
     assert!(summary.quit_stops_tunnels, "a Forward dies with the app");
-    assert!(!summary.needs_idle_watch, "the engine watches its own idle");
+    assert!(
+        summary.needs_idle_watch,
+        "the engine stops it, the app hears of it through the idle watch"
+    );
 
     lab.ws.stop("a").unwrap();
     lab.wait_state("a", "idle again", |s| *s == RunState::Idle);
@@ -504,4 +508,172 @@ fn a_forwards_idle_timeout_is_the_tunnels_own_else_the_app_wide_one() {
     // The engine's name is the saved id; the target keeps its kind.
     assert_eq!(config.forwards[0].name, "own");
     assert_eq!(config.forwards[0].target, Target::Service("web".into()));
+}
+
+/// A pod that declares a container port, as the pod fallback lists it.
+fn db_pod() -> k8s_openapi::api::core::v1::Pod {
+    use k8s_openapi::api::core::v1::{Container, ContainerPort, PodSpec};
+    k8s_openapi::api::core::v1::Pod {
+        spec: Some(PodSpec {
+            containers: vec![Container {
+                name: "db".into(),
+                ports: Some(vec![ContainerPort {
+                    container_port: 5432,
+                    name: Some("pg".into()),
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..pod("db-0", "db", 100, true)
+    }
+}
+
+#[test]
+fn the_status_of_a_forward_is_typed_and_only_a_forward_has_one() {
+    let lab = Lab::new();
+    web(&lab);
+    let mut spec = forward("a", 1);
+    spec.idle_minutes = Some(1);
+    lab.save(spec).unwrap();
+    lab.save(TunnelSpec {
+        id: "q".into(),
+        name: "quick".into(),
+        target: "http://localhost:3000".into(),
+        ..TunnelSpec::default()
+    })
+    .unwrap();
+    assert_eq!(lab.ws.forward_status("q"), None, "a Quick Tunnel");
+    assert_eq!(lab.ws.forward_status("nope"), None, "unsaved");
+    assert_eq!(lab.status("q").forward, None);
+
+    let inactive = lab.ws.forward_status("a").unwrap();
+    assert!(!inactive.active && inactive.real.is_none());
+
+    lab.ws.start("a", None).unwrap();
+    lab.running("a");
+    let status = lab.ws.forward_status("a").unwrap();
+    assert!(status.active);
+    assert_eq!(
+        status.real,
+        Some(RealState::Connected {
+            pod: "web-1".into()
+        })
+    );
+    assert_eq!(
+        lab.status("a").forward.as_ref().map(|f| &f.real),
+        Some(&status.real)
+    );
+    // Nothing connected: the idle timeout is counting, and says when it runs out.
+    lab.wait_for("an idle deadline", |lab| {
+        lab.ws
+            .forward_status("a")
+            .is_some_and(|s| s.idle_deadline.is_some())
+    });
+
+    // The pod goes: the engine retries on its own, and says why.
+    lab.cluster.delete_pod("n", "web-1");
+    lab.wait_for("reconnecting", |lab| {
+        matches!(
+            lab.ws.forward_status("a").and_then(|s| s.real),
+            Some(RealState::Reconnecting(_))
+        )
+    });
+    lab.cluster.apply_pod("n", pod("web-2", "web", 200, true));
+    lab.running("a");
+}
+
+#[test]
+fn the_status_of_a_refused_forward_carries_the_typed_reason() {
+    let lab = Lab::new();
+    lab.save(forward("a", 1)).unwrap();
+    let mut elsewhere = forward("b", 2);
+    elsewhere.k8s.context = "nowhere".into();
+    lab.save(elsewhere).unwrap();
+    lab.ws.start("a", None).unwrap();
+    lab.ws.start("b", None).unwrap();
+    lab.wait_state("a", "failed", |s| matches!(s, RunState::Failed(_)));
+    lab.wait_state("b", "failed", |s| matches!(s, RunState::Failed(_)));
+    assert_eq!(
+        lab.ws.forward_status("a").unwrap().real,
+        Some(RealState::Error(Reason::ServiceNotFound {
+            namespace: "n".into(),
+            service: "web".into()
+        }))
+    );
+    assert_eq!(
+        lab.ws.forward_status("b").unwrap().real,
+        Some(RealState::Error(Reason::ContextMissing {
+            context: "nowhere".into()
+        }))
+    );
+}
+
+#[test]
+fn the_form_reads_contexts_namespaces_and_targets_from_the_cluster() {
+    let lab = Lab::new();
+    web(&lab);
+    lab.cluster.apply_pod("n", db_pod());
+    lab.cluster.set_namespace("empty");
+    assert!(!lab.ws.forwards.running(), "nothing asked yet");
+
+    assert_eq!(lab.ws.forward_contexts().unwrap(), ["c"]);
+    assert!(
+        lab.ws.forwards.running(),
+        "the first question starts the engine"
+    );
+    assert_eq!(lab.ws.forward_namespaces("c").unwrap(), ["empty", "n"]);
+    // Services first, then the pods that declare ports, as the engine's catalog offers them.
+    assert_eq!(
+        lab.ws.forward_targets("c", "n").unwrap(),
+        [
+            TargetChoice {
+                target: Target::Service("web".into()),
+                ports: vec![PortChoice {
+                    port: 80,
+                    name: None
+                }],
+            },
+            TargetChoice {
+                target: Target::Pod("db-0".into()),
+                ports: vec![PortChoice {
+                    port: 5432,
+                    name: Some("pg".into())
+                }],
+            },
+        ]
+    );
+}
+
+#[test]
+fn an_empty_namespace_offers_nothing_and_an_unknown_context_is_an_error() {
+    let lab = Lab::new();
+    lab.cluster.set_namespace("empty");
+    assert_eq!(lab.ws.forward_targets("c", "empty").unwrap(), []);
+    assert_eq!(lab.ws.forward_targets("c", "absent").unwrap(), []);
+
+    fn missing<T: std::fmt::Debug>(result: Result<T>) -> String {
+        match result {
+            Err(Error::Discovery(DiscoveryError::Cluster(Reason::ContextMissing { context }))) => {
+                context
+            }
+            other => panic!("expected an unknown context, got {other:?}"),
+        }
+    }
+    assert_eq!(missing(lab.ws.forward_namespaces("nowhere")), "nowhere");
+    assert_eq!(missing(lab.ws.forward_targets("nowhere", "n")), "nowhere");
+}
+
+#[test]
+fn a_question_does_not_hold_up_a_start() {
+    let lab = Lab::new();
+    web(&lab);
+    let spec = lab.save(forward("a", 1)).unwrap().spec;
+    // Asked first: the thread begins with the saved Forwards, so the start finds it.
+    assert_eq!(lab.ws.forward_contexts().unwrap(), ["c"]);
+    lab.ws.start("a", None).unwrap();
+    lab.running("a");
+    assert_eq!(served_by(port_of(&spec)).unwrap(), "web-1");
+    assert_eq!(lab.ws.forward_namespaces("c").unwrap(), ["n"]);
 }

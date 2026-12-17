@@ -26,6 +26,7 @@ use crate::k8s::{self, ClusterState, KubeError, Kubectl};
 use crate::manage;
 use crate::process::{Notify, ProcessError, State, Supervisor};
 use crate::spec::{Kind, SpecError, TunnelSpec};
+pub use forwards::DiscoveryError;
 use forwards::Forwards;
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -60,6 +61,8 @@ pub enum Error {
     Kube(#[from] KubeError),
     #[error(transparent)]
     Install(#[from] InstallError),
+    #[error(transparent)]
+    Discovery(#[from] DiscoveryError),
 }
 
 /// Actual state of a Tunnel. Messages are the UI's to translate.
@@ -87,6 +90,8 @@ pub struct TunnelStatus {
     pub url: Option<String>,
     /// Last log lines, oldest first (local processes only).
     pub logs: Vec<String>,
+    /// A Forward only: what the engine says about it, read together with `state`.
+    pub forward: Option<ForwardStatus>,
     /// Minutes without traffic before it is stopped: its own setting, else the app-wide one;
     /// 0 = never.
     pub idle_minutes: u32,
@@ -134,10 +139,11 @@ impl Summary {
             quit_stops_tunnels: tunnels
                 .iter()
                 .any(|t| t.state.is_active() && !t.spec.in_cluster()),
+            // A Forward's idle timeout is the engine's, but its stop is only reported to the app
+            // by `enforce_idle_timeout`, so the app has to call it while one runs.
             needs_idle_watch: tunnels
                 .iter()
-                // A Forward's idle timeout is the engine's own: nothing to watch from outside.
-                .any(|t| t.state.is_active() && t.spec.kind != Kind::Forward && t.idle_minutes > 0),
+                .any(|t| t.state.is_active() && t.idle_minutes > 0),
             has_cluster_tunnels: tunnels.iter().any(|t| t.spec.in_cluster()),
         }
     }
@@ -288,8 +294,9 @@ impl Workspace {
             .into_iter()
             .map(|spec| {
                 let idle_minutes = spec.idle_minutes.unwrap_or(default_idle);
-                let (state, url, logs) = if spec.kind == Kind::Forward {
-                    forward_view(&spec, &self.forwards.status(&spec.id))
+                let forward = (spec.kind == Kind::Forward).then(|| self.forwards.status(&spec.id));
+                let (state, url, logs) = if let Some(status) = &forward {
+                    forward_view(&spec, status)
                 } else if spec.in_cluster() {
                     cluster_view(&spec, clusters.get(&spec.id))
                 } else {
@@ -300,6 +307,7 @@ impl Workspace {
                     state,
                     url,
                     logs,
+                    forward,
                     idle_minutes,
                 }
             })
@@ -401,8 +409,7 @@ fn forward_view(
         Some(RealState::Error(reason)) => RunState::Failed(reason.to_string()),
         Some(RealState::Reconnecting(_)) | None => RunState::Starting,
     };
-    let url = format!("127.0.0.1:{}", spec.forward.local_port);
-    (state, Some(url), Vec::new())
+    (state, Some(spec.forward.local_address()), Vec::new())
 }
 
 fn local_view(

@@ -6,14 +6,21 @@
 //! a task on the same thread copies them into `Shared`, which `Workspace` reads, and calls the
 //! `Notify` callback when what a Forward shows (active, Connected, Reconnecting, Error) changed.
 //! The engine's `Config` is built here from the saved specs and never written to a file.
+//!
+//! The creation form's lists (contexts, namespaces, Services and Pods) come from the same thread:
+//! `Workspace` sends a request with a reply channel and blocks on the answer. The cluster call
+//! itself runs as a task beside the command loop, so a slow cluster never holds up a start or a
+//! stop. Asking starts the thread like a first start does.
 
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::sync::oneshot;
 
-use crate::forward::cluster::Connector;
+use crate::forward::catalog::TargetChoice;
 use crate::forward::cluster::kube::KubeConnector;
-use crate::forward::{self, Config, ForwardStatus, IdleTimeout, Manager, Statuses, Target};
+use crate::forward::cluster::{Cluster, Connector};
+use crate::forward::{self, Config, ForwardStatus, IdleTimeout, Manager, Reason, Statuses, Target};
 use crate::process::Notify;
 use crate::spec::{Kind, Resource, TunnelSpec};
 
@@ -39,11 +46,40 @@ struct Shared {
     displaced: Vec<Displaced>,
 }
 
+/// Why a list for the creation form could not be read.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DiscoveryError {
+    /// The cluster could not be reached: no such context, a broken kubeconfig. The reason is
+    /// typed, like a Forward's, so the UI can translate it.
+    #[error("{0}")]
+    Cluster(Reason),
+    /// The cluster answered with an error (access denied, unreachable API): its own words.
+    #[error("{0}")]
+    Api(String),
+}
+
+type Reply<T> = oneshot::Sender<Result<T, DiscoveryError>>;
+
+/// A question of the creation form, with where to send the answer.
+enum Discover {
+    Contexts(Reply<Vec<String>>),
+    Namespaces {
+        context: String,
+        reply: Reply<Vec<String>>,
+    },
+    Targets {
+        context: String,
+        namespace: String,
+        reply: Reply<Vec<TargetChoice>>,
+    },
+}
+
 enum Command {
     Replace(Config),
     Activate(String),
     Deactivate(String),
     DeactivateAll,
+    Discover(Discover),
     Shutdown,
 }
 
@@ -115,16 +151,73 @@ impl Forwards {
             .unwrap_or_default()
     }
 
-    /// Makes a Forward Active, starting the engine thread if it is not running. `specs` are the
-    /// saved Tunnels and `default_idle_minutes` the app-wide idle timeout. Returns at once: the
-    /// state follows through `status` and the `Notify` callback.
+    /// The engine thread's mailbox, starting the thread if it is not running. `specs` are the saved
+    /// Tunnels and `default_idle_minutes` the app-wide idle timeout: the thread begins with them.
+    fn sender(&self, specs: &[TunnelSpec], default_idle_minutes: u32) -> UnboundedSender<Command> {
+        lock(&self.commands)
+            .get_or_insert_with(|| {
+                let config = self.config(specs, default_idle_minutes);
+                (self.launch)(config, Arc::clone(&self.shared), Arc::clone(&self.notify))
+            })
+            .clone()
+    }
+
+    /// Makes a Forward Active, starting the engine thread if it is not running. Returns at once:
+    /// the state follows through `status` and the `Notify` callback.
     pub fn activate(&self, specs: &[TunnelSpec], default_idle_minutes: u32, id: &str) {
-        let mut commands = lock(&self.commands);
-        let sender = commands.get_or_insert_with(|| {
-            let config = self.config(specs, default_idle_minutes);
-            (self.launch)(config, Arc::clone(&self.shared), Arc::clone(&self.notify))
-        });
-        let _ = sender.send(Command::Activate(id.to_owned()));
+        let _ = self
+            .sender(specs, default_idle_minutes)
+            .send(Command::Activate(id.to_owned()));
+    }
+
+    /// Asks the engine thread and waits for its answer: blocks for as long as the cluster takes.
+    fn ask<T>(
+        &self,
+        specs: &[TunnelSpec],
+        default_idle_minutes: u32,
+        request: impl FnOnce(Reply<T>) -> Discover,
+    ) -> Result<T, DiscoveryError> {
+        let stopped = || DiscoveryError::Api("the Forward engine stopped".into());
+        let (reply, answer) = oneshot::channel();
+        self.sender(specs, default_idle_minutes)
+            .send(Command::Discover(request(reply)))
+            .map_err(|_| stopped())?;
+        answer.blocking_recv().unwrap_or_else(|_| Err(stopped()))
+    }
+
+    /// The kubeconfig's contexts, sorted.
+    pub fn contexts(
+        &self,
+        specs: &[TunnelSpec],
+        default_idle_minutes: u32,
+    ) -> Result<Vec<String>, DiscoveryError> {
+        self.ask(specs, default_idle_minutes, Discover::Contexts)
+    }
+
+    pub fn namespaces(
+        &self,
+        specs: &[TunnelSpec],
+        default_idle_minutes: u32,
+        context: &str,
+    ) -> Result<Vec<String>, DiscoveryError> {
+        self.ask(specs, default_idle_minutes, |reply| Discover::Namespaces {
+            context: context.to_owned(),
+            reply,
+        })
+    }
+
+    pub fn targets(
+        &self,
+        specs: &[TunnelSpec],
+        default_idle_minutes: u32,
+        context: &str,
+        namespace: &str,
+    ) -> Result<Vec<TargetChoice>, DiscoveryError> {
+        self.ask(specs, default_idle_minutes, |reply| Discover::Targets {
+            context: context.to_owned(),
+            namespace: namespace.to_owned(),
+            reply,
+        })
     }
 
     /// The saved Forwards changed. Forwards the change touches become Inactive. With no engine
@@ -212,6 +305,45 @@ fn shown(status: &ForwardStatus) -> (bool, &Option<forward::RealState>) {
     (status.active, &status.real)
 }
 
+/// Answers a question of the form. The contexts are read from the kubeconfig at once; a listing
+/// is a task of its own, so the command loop goes on while the cluster thinks.
+async fn discover<C: Connector>(manager: &mut Manager<C>, question: Discover) {
+    match question {
+        Discover::Contexts(reply) => {
+            let _ = reply.send(manager.contexts().map_err(DiscoveryError::Cluster));
+        }
+        Discover::Namespaces { context, reply } => match manager.cluster(&context).await {
+            Ok(cluster) => {
+                tokio::spawn(async move {
+                    let _ = reply.send(cluster.namespaces().await.map_err(DiscoveryError::Api));
+                });
+            }
+            Err(reason) => {
+                let _ = reply.send(Err(DiscoveryError::Cluster(reason)));
+            }
+        },
+        Discover::Targets {
+            context,
+            namespace,
+            reply,
+        } => match manager.cluster(&context).await {
+            Ok(cluster) => {
+                tokio::spawn(async move {
+                    let _ = reply.send(
+                        cluster
+                            .targets(&namespace)
+                            .await
+                            .map_err(DiscoveryError::Api),
+                    );
+                });
+            }
+            Err(reason) => {
+                let _ = reply.send(Err(DiscoveryError::Cluster(reason)));
+            }
+        },
+    }
+}
+
 fn run<C: Connector>(
     connector: C,
     config: Config,
@@ -269,6 +401,7 @@ fn run<C: Connector>(
                     },
                     Some(Command::Deactivate(id)) => manager.deactivate(&id),
                     Some(Command::DeactivateAll) => manager.deactivate_all(),
+                    Some(Command::Discover(question)) => discover(&mut manager, question).await,
                 },
                 Some(id) = expired.recv() => {
                     manager.deactivate(&id);

@@ -416,6 +416,10 @@ impl From<workspace::Error> for TunnelbarError {
             E::Api(e) => e.into(),
             E::Kube(e) => e.into(),
             E::Install(e) => e.into(),
+            // Typed in the next change of the bridge.
+            E::Discovery(e) => Self::Kube {
+                detail: e.to_string(),
+            },
         }
     }
 }
@@ -463,6 +467,8 @@ impl From<TunnelView> for workspace::TunnelStatus {
             state: t.state.into(),
             url: t.url,
             logs: t.logs,
+            // `entries::merge` does not read it.
+            forward: None,
             idle_minutes: t.idle_minutes,
         }
     }

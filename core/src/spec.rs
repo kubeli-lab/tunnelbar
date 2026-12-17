@@ -109,6 +109,11 @@ impl ForwardTarget {
     pub fn is_unset(&self) -> bool {
         *self == Self::default()
     }
+
+    /// Where the Forward listens, as `host:port`.
+    pub fn local_address(&self) -> String {
+        format!("127.0.0.1:{}", self.local_port)
+    }
 }
 
 /// A Kubernetes namespace: lowercase letters, digits and dashes, 63 characters at most.
