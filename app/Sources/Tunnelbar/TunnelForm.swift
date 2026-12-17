@@ -270,6 +270,10 @@ struct TunnelForm: View {
                 Button(L("form.openSettings"), action: openSettings)
             }
         case .quick:
+            // Without e-mails the address is open to anyone who has it.
+            if mails.split(separator: ",").allSatisfy({ $0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+                NoteLabel(text: L("form.quickWarning"), systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .red)
+            }
             servesPicker
             if usesService {
                 serviceFields
