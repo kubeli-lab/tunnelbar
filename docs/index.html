@@ -12,7 +12,7 @@ alt_lang: fr
   <div class="wrap">
     <div>
       <h1>Cloudflare Tunnels, <em>one click</em> from your menu bar.</h1>
-      <p>Publish a service of your Mac, or of a Kubernetes cluster, on your own domain without opening a port. Every tunnel sits behind Cloudflare Access, so only the people you allow get in.</p>
+      <p>Publish a service of your Mac, or of a Kubernetes cluster, on your own domain without opening a port. Every domain tunnel sits behind Cloudflare Access, so only the people you allow get in.</p>
       <div class="cta">
         <a class="btn primary" href="{{ '/guide.html' | relative_url }}">Read the guide</a>
         <a class="btn ghost" href="https://github.com/kubeli-lab/tunnelbar">View on GitHub</a>
@@ -29,13 +29,13 @@ alt_lang: fr
     <div class="grid">
       <div class="card"><span class="tag">Domain</span><h3>Your own address</h3><p>Creates the tunnel, its DNS record and a Cloudflare Access application through the Cloudflare API.</p></div>
       <div class="card"><span class="tag">Safe by default</span><h3>Protected or not started</h3><p>A domain tunnel with nothing in front of it refuses to start, unless you mark it public on purpose.</p></div>
-      <div class="card"><span class="tag">Menu bar</span><h3>On and off in a click</h3><p>Every saved tunnel has a switch in the panel. A count next to the icon shows how many run.</p></div>
-      <div class="card"><span class="tag">Quick</span><h3>Throwaway addresses</h3><p>A temporary <code>trycloudflare.com</code> address for a demo, no account needed.</p></div>
-      <div class="card"><span class="tag">Idle</span><h3>Stops when unused</h3><p>A tunnel with no traffic stops by itself. Set the delay for all tunnels or for one.</p></div>
+      <div class="card"><span class="tag">Menu bar</span><h3>On and off in a click</h3><p>Every saved tunnel and Forward has a switch in the panel. A count next to the icon shows how many run.</p></div>
+      <div class="card"><span class="tag">Quick</span><h3>Throwaway addresses</h3><p>A temporary <code>trycloudflare.com</code> address for a demo, no account needed. Without allowed e-mails, anyone who has the address can open it, and the app warns you.</p></div>
+      <div class="card"><span class="tag">Idle</span><h3>Stops when unused</h3><p>A tunnel with no traffic, or a Forward with no open connection, stops by itself. Set the delay for everything or for one.</p></div>
       <div class="card"><span class="tag">Kubernetes</span><h3>Run it in a cluster</h3><p>A domain tunnel can run as a <code>cloudflared</code> Deployment in a namespace, through <code>kubectl</code>.</p></div>
-      <div class="card"><span class="tag">Forward</span><h3>Reach a cluster Service</h3><p>A port on <code>127.0.0.1</code> of your Mac that leads to a Service or a Pod of a Kubernetes cluster. Only this Mac can use it.</p></div>
-      <div class="card"><span class="tag">No account</span><h3>No Cloudflare token</h3><p>A Forward is not published and needs no token, no hostname and no Access. It works without a Cloudflare account.</p></div>
+      <div class="card"><span class="tag">Forward</span><h3>Reach a cluster Service</h3><p>A port on <code>127.0.0.1</code> of your Mac that leads to a Service or a Pod of a Kubernetes cluster. Only your account on this Mac can use it. Nothing is published, and it needs no Cloudflare account, token, hostname or Access.</p></div>
       <div class="card"><span class="tag">Publish</span><h3>A Service on your domain</h3><p>A Domain or Quick tunnel can serve a cluster Service. TunnelBar opens the Forward, starts <code>cloudflared</code>, and stops them together.</p></div>
+      <div class="card"><span class="tag">Import</span><h3>Bring your Kubeport Forwards</h3><p>TunnelBar can import the Forwards of a Kubeport configuration, once at first launch and on demand from the settings. The Kubeport file is only read.</p></div>
     </div>
   </div>
 </section>
