@@ -466,6 +466,22 @@ itself), or *Error:* with the reason (fix it, then switch the Forward off and on
 counts as switched on, and the menu bar icon shows the red dot). The copy button gives `127.0.0.1:<port>`. The
 window also shows the cluster, the namespace and the target.
 
+**It reconnects by itself.** A Forward follows its target, so you do not switch it off and on when the cluster
+changes under it:
+
+- When the pod it uses is deleted, restarts or stops being Ready (a rollout, a crash, a drained node), the
+  Forward moves to another Ready pod of the Service. It keeps its pod while that pod stays Ready, and otherwise
+  takes the oldest Ready pod. Connections already open to the old pod end; new connections go to the new pod.
+- When no pod is Ready, it shows *Reconnecting: no Ready pod* and connects again as soon as one is.
+- When the cluster cannot be reached (VPN down, cluster stopped, network change), it shows *Reconnecting* with the
+  reason and keeps trying. Reading the Service when it starts is retried after 1 s, then 2 s, doubling up to 30 s.
+- Its local port stays reserved while it reconnects and after an error, so no other program on this Mac takes it.
+- An error that waiting cannot fix is not retried: Service not found, port not exposed, ExternalName Service or
+  Service without selector, access denied, authentication refused. The Forward shows *Error* with the reason:
+  fix it, then switch the Forward off and on.
+- A Forward does not start by itself when TunnelBar opens, and it is not remembered as switched on: after you
+  quit the app, switch it on again.
+
 A Forward stops by itself when no connection has been open for the whole idle delay: its detail counts the minutes
 left. Starting a Forward switches off another one that uses the same local port. In both cases TunnelBar leaves a
 message that names the Forward. Quitting the app stops every Forward.
