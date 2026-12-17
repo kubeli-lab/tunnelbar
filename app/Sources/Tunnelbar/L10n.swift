@@ -35,9 +35,36 @@ func describe(_ error: Error) -> String {
     case .Cloudflare(let detail): return L("error.cloudflare", detail)
     case .Network(let detail): return L("error.network", detail)
     case .Install(let detail): return L("error.install", detail)
-    // Nothing calls the Forward lists yet: issue #11 translates the reason and shows it in the form.
-    case .Cluster(let reason): return L("error.kube", String(describing: reason))
-    case .ClusterApi(let detail): return L("error.kube", detail)
+    case .Cluster(let reason): return L("error.cluster", reason.text)
+    case .ClusterApi(let detail): return L("error.clusterApi", detail)
+    }
+}
+
+/// Why a Forward reconnects or failed, in words. Exhaustive on purpose: a cause added to the core
+/// does not compile until it has a message here. `detail` is what the cluster or the system said,
+/// in its own words.
+extension ReasonView {
+    var text: String {
+        switch self {
+        case .connectingToCluster: L("reason.connectingToCluster")
+        case .searchingPod: L("reason.searchingPod")
+        case .noReadyPod: L("reason.noReadyPod")
+        case .podNotReady(let pod): L("reason.podNotReady", pod)
+        case .apiUnreachable(let detail): L("reason.apiUnreachable", detail)
+        case .apiError(let code, let detail): L("reason.apiError", String(code), detail)
+        case .portInUse(let port): L("reason.portInUse", String(port))
+        case .portUnavailable(let port, let detail): L("reason.portUnavailable", String(port), detail)
+        case .authFailed(let detail): L("reason.authFailed", detail)
+        case .accessDenied(let detail): L("reason.accessDenied", detail)
+        case .notFound(let detail): L("reason.notFound", detail)
+        case .serviceNotFound(let namespace, let service): L("reason.serviceNotFound", namespace, service)
+        case .externalNameService: L("reason.externalNameService")
+        case .serviceWithoutSelector: L("reason.serviceWithoutSelector")
+        case .portNotExposed(let port): L("reason.portNotExposed", String(port))
+        case .invalidTargetPort(let value): L("reason.invalidTargetPort", String(value))
+        case .contextMissing(let context): L("reason.contextMissing", context)
+        case .kubeconfig(let detail): L("reason.kubeconfig", detail)
+        }
     }
 }
 
