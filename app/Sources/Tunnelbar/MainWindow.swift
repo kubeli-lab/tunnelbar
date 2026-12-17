@@ -336,6 +336,14 @@ private struct TunnelDetail: View {
     @ViewBuilder private var tunnelBody: some View {
         Text(tunnel.subtitle).foregroundStyle(tunnel.subtitleColor).textSelection(.enabled)
         if spec.kind == .managed { AccessLine(spec: spec, edit: edit) }
+        if spec.kind == .quick {
+            if spec.allowedMail.isEmpty {
+                NoteLabel(text: L("access.quickPublic"), systemImage: "lock.open.fill", tint: .orange)
+            } else {
+                NoteLabel(text: L("access.quickProtected", spec.allowedMail.joined(separator: ", ")), systemImage: "lock.fill", tint: .green)
+                    .textSelection(.enabled)
+            }
+        }
         if let origin = spec.origin {
             NoteLabel(
                 text: L("detail.via", origin.context, origin.namespace, origin.resourceName, String(origin.port)),

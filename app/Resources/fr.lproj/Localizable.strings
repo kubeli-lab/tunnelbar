@@ -298,3 +298,6 @@
 "message.importedOne" = "1 Forward importé depuis Kubeport";
 "message.importedMany" = "%1$@ Forwards importés depuis Kubeport";
 "message.importInvalid" = "Non importés : %1$@. Détails dans Réglages, Importer depuis Kubeport.";
+"form.quickWarning" = "Aucun e-mail n'est indiqué : toute personne qui connaît cette adresse peut ouvrir votre service, depuis n'importe où sur Internet. Ajoutez des e-mails autorisés pour exiger un code à usage unique, et ne publiez rien de privé sans eux.";
+"access.quickPublic" = "Ouvert à toute personne qui a l'adresse : aucun e-mail n'est demandé.";
+"access.quickProtected" = "Les visiteurs ont besoin d'un code à usage unique envoyé à : %1$@";
