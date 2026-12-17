@@ -59,6 +59,7 @@ struct TunnelForm: View {
             forwardResourceKind: isForward ? forward.kind : .service,
             forwardResourceName: isForward ? forward.name : "",
             forwardRemotePort: isForward ? forward.remote : 0, forwardLocalPort: isForward ? forward.local : 0,
+            origin: isForward ? nil : editing?.origin,
             configPath: editing?.configPath ?? "", idleMinutes: idleChoice)
     }
 
