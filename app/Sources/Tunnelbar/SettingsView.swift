@@ -18,6 +18,7 @@ struct SettingsView: View {
             if model.hasToken { accountSection }
             cloudflaredSection
             idleSection
+            importSection
             loginSection
             Toggle(L("settings.login"), isOn: $launchAtLogin)
                 .onChange(of: launchAtLogin) { _, value in model.launchAtLogin = value }
@@ -166,6 +167,27 @@ struct SettingsView: View {
             .labelsHidden()
             .frame(maxWidth: 220, alignment: .leading)
             Text(L("settings.idleNote")).font(.subheadline).foregroundStyle(.secondary)
+        }
+    }
+
+    private var importSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(L("settings.import")).font(.subheadline)
+            HStack(spacing: 8) {
+                Button(L("settings.importButton")) { model.importKubeport() }
+                    .disabled(model.importing || !model.coreReady)
+                if model.importing { ProgressView().controlSize(.small) }
+            }
+            if let result = model.importResult {
+                NoteLabel(
+                    text: result.text,
+                    systemImage: result.isError ? "exclamationmark.triangle.fill" : "checkmark.circle",
+                    tint: result.isError ? .red : .green,
+                    textColor: result.isError ? .red : .primary
+                )
+                .textSelection(.enabled)
+            }
+            Text(L("settings.importNote")).font(.subheadline).foregroundStyle(.secondary)
         }
     }
 

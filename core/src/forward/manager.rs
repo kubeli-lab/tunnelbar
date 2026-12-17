@@ -8,7 +8,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::forward::cluster::Connector;
-use crate::forward::cluster::kube::{KubeConnector, KubeEnv};
+use crate::forward::cluster::kube::KubeConnector;
 use crate::forward::config::Config;
 use crate::forward::forward::{self, HeldPort, LocalPort};
 use crate::forward::state::{ForwardStatus, RealState, Reason};
@@ -33,18 +33,6 @@ pub struct Manager<C: Connector = KubeConnector> {
     expired_rx: Option<mpsc::UnboundedReceiver<String>>,
 }
 
-impl Manager {
-    pub fn new(config: Config, env: KubeEnv) -> Self {
-        Self::with_connector(config, KubeConnector::new(env))
-    }
-
-    /// Cached kube-rs client for the Context; for the form's one-off listings.
-    pub async fn client(&mut self, context: &str) -> Result<kube::Client, Reason> {
-        let kubeconfig = self.config.kubeconfig.clone();
-        self.connector.client(kubeconfig.as_deref(), context).await
-    }
-}
-
 impl<C: Connector> Manager<C> {
     pub fn with_connector(config: Config, connector: C) -> Self {
         let statuses = initial_statuses(&config);
@@ -65,10 +53,6 @@ impl<C: Connector> Manager<C> {
     /// own, so the UI can notify the user. Available only once.
     pub fn take_expired(&mut self) -> Option<mpsc::UnboundedReceiver<String>> {
         self.expired_rx.take()
-    }
-
-    pub fn config(&self) -> &Config {
-        &self.config
     }
 
     pub fn subscribe(&self) -> watch::Receiver<Statuses> {
@@ -165,16 +149,6 @@ impl<C: Connector> Manager<C> {
         }
     }
 
-    /// Restarts every Active Forward with fresh clients (wake-up, network change).
-    /// Local ports stay bound throughout.
-    pub async fn reconnect_all(&mut self) {
-        let names = self.stop_all().await;
-        self.connector.forget();
-        for name in names {
-            let _ = self.activate(&name).await;
-        }
-    }
-
     /// Replaces the config (hand-edited file). Active Forwards left unchanged are
     /// restarted; deleted or modified ones become Inactive.
     pub async fn replace_config(&mut self, config: Config) {
@@ -216,25 +190,6 @@ impl<C: Connector> Manager<C> {
         for name in restart {
             let _ = self.activate(&name).await;
         }
-    }
-
-    /// Names of the Active Forwards, sorted.
-    pub fn active(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.running.keys().cloned().collect();
-        names.sort();
-        names
-    }
-
-    /// Stops every Active Forward, waits for them to finish, returns their names.
-    async fn stop_all(&mut self) -> Vec<String> {
-        let mut names: Vec<String> = self.running.keys().cloned().collect();
-        names.sort();
-        for name in &names {
-            if let Some(task) = self.stop(name) {
-                let _ = task.await;
-            }
-        }
-        names
     }
 
     /// Stops a Forward, waits for its task, then releases its local port.
@@ -347,18 +302,25 @@ impl<C: Connector> Drop for Manager<C> {
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
+    use crate::forward::cluster::kube::KubeEnv;
+    use crate::forward::config::{Forward, IdleTimeout, Target};
 
     fn config(forwards: &[(&str, &str, u16)]) -> Config {
-        let text: String = forwards
-            .iter()
-            .map(|(name, svc, port)| {
-                format!(
-                    "[[forward]]\nname = \"{name}\"\ncontext = \"c\"\nnamespace = \"n\"\nservice = \"{svc}\"\nremote_port = 80\nlocal_port = {}\n\n",
-                    crate::forward::test_port(*port)
-                )
-            })
-            .collect();
-        Config::parse(&text).unwrap()
+        Config {
+            forwards: forwards
+                .iter()
+                .map(|(name, svc, port)| Forward {
+                    name: (*name).into(),
+                    context: "c".into(),
+                    namespace: "n".into(),
+                    target: Target::Service((*svc).into()),
+                    remote_port: 80,
+                    local_port: crate::forward::test_port(*port),
+                    idle_timeout: IdleTimeout::Inherit,
+                })
+                .collect(),
+            ..Config::default()
+        }
     }
 
     /// Kubeconfig not found: every activation ends in Error, with no cluster or network.
@@ -367,7 +329,7 @@ mod lifecycle_tests {
             kubeconfig: vec!["/nonexistent/kubeconfig".into()],
             exec_path: None,
         };
-        Manager::new(config, env)
+        Manager::with_connector(config, KubeConnector::new(env))
     }
 
     fn active(m: &Manager) -> Vec<String> {
@@ -416,88 +378,12 @@ mod lifecycle_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn reconnect_keeps_the_same_active_forwards() {
-        let mut m = manager(config(&[("a", "s", 1), ("b", "s", 2), ("c", "s", 3)]));
-        m.activate("a").await.unwrap();
-        m.activate("c").await.unwrap();
-        m.reconnect_all().await;
-        assert_eq!(active(&m), ["a", "c"]);
-    }
-
-    #[tokio::test(flavor = "current_thread")]
     async fn activating_a_competing_forward_deactivates_the_other() {
         let mut m = manager(config(&[("staging", "s", 5432), ("prod", "s", 5432)]));
         m.activate("staging").await.unwrap();
         let rivals = m.activate("prod").await.unwrap();
         assert_eq!(rivals, ["staging"]);
         assert_eq!(active(&m), ["prod"]);
-    }
-}
-
-#[cfg(test)]
-mod idle_tests {
-    use std::time::Duration;
-
-    use super::*;
-    use crate::forward::config::{Forward, IdleTimeout, Target};
-
-    /// With docker-desktop and tests/fixtures/whoami.yaml applied:
-    /// `cargo test -p kubeport-core -- --ignored`
-    #[tokio::test(flavor = "current_thread")]
-    #[ignore]
-    async fn idle_timeout_on_docker_desktop() {
-        let forward = Forward {
-            name: "idle".into(),
-            context: "docker-desktop".into(),
-            namespace: "kubeport-it".into(),
-            target: Target::Service("whoami".into()),
-            remote_port: 8080,
-            local_port: 28090,
-            idle_timeout: IdleTimeout::After(Duration::from_secs(2)),
-        };
-        let config = Config {
-            forwards: vec![forward],
-            ..Default::default()
-        };
-        let mut m = Manager::new(config, KubeEnv::default());
-        let mut expired = m.take_expired().unwrap();
-        let mut statuses = m.subscribe();
-        m.activate("idle").await.unwrap();
-
-        let connected = |s: &Statuses| matches!(s["idle"].real, Some(RealState::Connected { .. }));
-        tokio::time::timeout(Duration::from_secs(20), statuses.wait_for(connected))
-            .await
-            .expect("Connected")
-            .unwrap();
-        assert!(
-            m.subscribe().borrow()["idle"].idle_deadline.is_some(),
-            "deadline armed"
-        );
-
-        // An open connection suspends the timeout, even well past 2 s.
-        let socket = tokio::net::TcpStream::connect(("127.0.0.1", 28090))
-            .await
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        assert!(
-            m.subscribe().borrow()["idle"].idle_deadline.is_none(),
-            "deadline suspended"
-        );
-        assert!(
-            tokio::time::timeout(Duration::from_secs(3), expired.recv())
-                .await
-                .is_err(),
-            "no expiry while a connection is open"
-        );
-
-        drop(socket);
-        let name = tokio::time::timeout(Duration::from_secs(10), expired.recv())
-            .await
-            .expect("expiry after close")
-            .unwrap();
-        assert_eq!(name, "idle");
-        m.deactivate(&name);
-        assert!(!m.subscribe().borrow()["idle"].active);
     }
 }
 
@@ -740,12 +626,11 @@ mod runtime_tests {
         wait(&m, "connected", connected_to("a")).await;
 
         // Between the stop and the restart, nobody else can bind the port.
-        let names = m.stop_all().await;
-        assert!(bound(port), "port kept while restarting");
-        for name in names {
-            m.activate(&name).await.unwrap();
+        if let Some(task) = m.stop("f") {
+            let _ = task.await;
         }
-        m.reconnect_all().await;
+        assert!(bound(port), "port kept while restarting");
+        m.activate("f").await.unwrap();
         wait(&m, "back", connected_to("a")).await;
         assert_eq!(open(port).await.0, "a");
     }

@@ -1,6 +1,7 @@
 "error.alreadyRunning" = "Déjà démarré.";
 "error.cloudflare" = "Cloudflare : %1$@";
 "error.configFile" = "Fichier de configuration : %1$@";
+"error.import" = "La configuration de Kubeport ne peut pas être importée : %1$@";
 "error.invalidSpec" = "Tunnel invalide : %1$@";
 "error.tokenSave" = "Impossible d'enregistrer le jeton.";
 "error.network" = "Erreur réseau : %1$@";
@@ -285,3 +286,15 @@
 "chain.portQuick" = "le port %1$@ a été pris au moment du démarrage. Démarrez le tunnel à nouveau.";
 "chain.reconnecting" = "Connexion au cluster perdue, reconnexion : %1$@";
 "detail.via" = "via %1$@/%2$@/%3$@:%4$@";
+"settings.import" = "Kubeport";
+"settings.importButton" = "Importer depuis Kubeport…";
+"settings.importNote" = "Copie dans TunnelBar les Forwards d'une configuration Kubeport existante. Le fichier de Kubeport est seulement lu, jamais modifié. Un Forward déjà présent est ignoré. TunnelBar le fait une fois, au premier lancement.";
+"import.noFile" = "Aucune configuration Kubeport trouvée à %1$@. Rien à importer.";
+"import.added" = "Forwards ajoutés : %1$@";
+"import.already" = "Déjà dans TunnelBar : %1$@";
+"import.invalid" = "Non importés : %1$@";
+"import.empty" = "La configuration Kubeport ne contient aucun Forward. Rien à importer.";
+"import.kubeconfig" = "Le fichier de Kubeport utilise son propre kubeconfig (%1$@). TunnelBar utilise celui de votre shell de connexion : vérifiez que les contextes y existent.";
+"message.importedOne" = "1 Forward importé depuis Kubeport";
+"message.importedMany" = "%1$@ Forwards importés depuis Kubeport";
+"message.importInvalid" = "Non importés : %1$@. Détails dans Réglages, Importer depuis Kubeport.";

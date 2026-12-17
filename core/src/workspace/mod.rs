@@ -23,6 +23,7 @@ use crate::forward::ForwardStatus;
 use crate::idle::{self, IdleTracker};
 use crate::install::{InstallError, Installer, managed_cloudflared};
 use crate::k8s::{self, ClusterState, KubeError, Kubectl};
+use crate::kubeport::ImportError;
 use crate::manage;
 use crate::process::{Notify, ProcessError, State, Supervisor};
 use crate::spec::{Kind, SpecError, TunnelSpec};
@@ -64,6 +65,8 @@ pub enum Error {
     Install(#[from] InstallError),
     #[error(transparent)]
     Discovery(#[from] DiscoveryError),
+    #[error(transparent)]
+    Import(#[from] ImportError),
 }
 
 /// Actual state of a Tunnel. Messages are the UI's to translate.
@@ -404,14 +407,26 @@ impl Workspace {
         &self,
         change: impl FnOnce(&mut Config) -> std::result::Result<(), ConfigError>,
     ) -> Result<()> {
+        self.edit_if_changed(|config| change(config).map(|()| true))
+            .map(|_| ())
+    }
+
+    /// Like `edit`, for a change that may find nothing to do: it says so by returning `false`, and
+    /// then nothing is written.
+    fn edit_if_changed(
+        &self,
+        change: impl FnOnce(&mut Config) -> std::result::Result<bool, ConfigError>,
+    ) -> Result<bool> {
         let mut config = lock(&self.config);
         let mut next = config.clone();
-        change(&mut next)?;
+        if !change(&mut next)? {
+            return Ok(false);
+        }
         next.save(&self.env.config_path)?;
         // A Forward that was edited or deleted becomes Inactive; one that did not change runs on.
         self.forwards.replace(&next.tunnels, next.idle_minutes);
         *config = next;
-        Ok(())
+        Ok(true)
     }
 
     /// Records the spec. A new idle limit starts counting from now.
@@ -522,6 +537,7 @@ mod chain;
 mod cluster;
 mod forwards;
 mod idle_watch;
+mod import;
 mod lifecycle;
 mod save;
 
@@ -529,5 +545,7 @@ mod save;
 mod chain_tests;
 #[cfg(test)]
 mod forward_tests;
+#[cfg(test)]
+mod import_tests;
 #[cfg(test)]
 mod tests;
