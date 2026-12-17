@@ -1,0 +1,148 @@
+cloudflared_path = "/opt/homebrew/bin/cloudflared"
+account_id = "abc123"
+idle_minutes = 15
+
+[[tunnel]]
+id = "q1"
+name = "web"
+kind = "quick"
+target = "http://localhost:3000"
+allowed_mail = [
+    "me@x.fr",
+    "*@y.fr",
+]
+public = false
+hostname = ""
+config_path = ""
+idle_minutes = 5
+
+[tunnel.remote]
+account_id = ""
+tunnel_id = ""
+zone_id = ""
+dns_record_id = ""
+access_app_id = ""
+
+[tunnel.k8s]
+context = ""
+namespace = ""
+
+[[tunnel]]
+id = "m1"
+name = "multica"
+kind = "managed"
+target = "http://localhost:13000"
+allowed_mail = ["me@x.fr"]
+public = false
+hostname = "multica.example.com"
+config_path = ""
+
+[tunnel.remote]
+account_id = "abc123"
+tunnel_id = "1a2b"
+zone_id = "beef01"
+dns_record_id = "fe01"
+access_app_id = "ac01"
+
+[tunnel.k8s]
+context = ""
+namespace = ""
+
+[[tunnel]]
+id = "m2"
+name = "site"
+kind = "managed"
+target = "http://site:80"
+allowed_mail = []
+public = true
+hostname = "site.example.com"
+config_path = ""
+idle_minutes = 0
+
+[tunnel.remote]
+account_id = "abc123"
+tunnel_id = "3c4d"
+zone_id = "beef01"
+dns_record_id = "fe02"
+access_app_id = ""
+
+[tunnel.k8s]
+context = "orbstack"
+namespace = "web"
+
+[[tunnel]]
+id = "n1"
+name = "legacy"
+kind = "named"
+target = "my-tunnel"
+allowed_mail = []
+public = false
+hostname = ""
+config_path = ""
+
+[tunnel.remote]
+account_id = ""
+tunnel_id = ""
+zone_id = ""
+dns_record_id = ""
+access_app_id = ""
+
+[tunnel.k8s]
+context = ""
+namespace = ""
+
+[[tunnel]]
+id = "f1"
+name = "db"
+kind = "forward"
+target = ""
+allowed_mail = []
+public = false
+hostname = ""
+config_path = ""
+
+[tunnel.remote]
+account_id = ""
+tunnel_id = ""
+zone_id = ""
+dns_record_id = ""
+access_app_id = ""
+
+[tunnel.k8s]
+context = "orbstack"
+namespace = "data"
+
+[tunnel.forward]
+remote_port = 5432
+local_port = 15432
+
+[tunnel.forward.resource]
+service = "postgres"
+
+[[tunnel]]
+id = "f2"
+name = "dbpod"
+kind = "forward"
+target = ""
+allowed_mail = []
+public = false
+hostname = ""
+config_path = ""
+
+[tunnel.remote]
+account_id = ""
+tunnel_id = ""
+zone_id = ""
+dns_record_id = ""
+access_app_id = ""
+
+[tunnel.k8s]
+context = "orbstack"
+namespace = "data"
+
+[tunnel.forward]
+remote_port = 5432
+local_port = 15433
+
+[tunnel.forward.resource]
+pod = "postgres-0"

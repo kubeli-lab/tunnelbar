@@ -163,6 +163,8 @@ impl From<SpecView> for TunnelSpec {
                 remote_port: view.forward_remote_port,
                 local_port: view.forward_local_port,
             },
+            // Not in `SpecView` yet.
+            origin: None,
             config_path: view.config_path,
             idle_minutes: view.idle_minutes,
         }

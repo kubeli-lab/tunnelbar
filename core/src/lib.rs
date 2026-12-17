@@ -32,5 +32,7 @@ pub use idle::{IdleTracker, Reading};
 pub use install::{InstallError, Installer, managed_cloudflared};
 pub use k8s::{ClusterState, KubeError, Kubectl, locate_kubectl};
 pub use process::{Notify, ProcessError, State, Status, Supervisor};
-pub use spec::{ForwardTarget, K8s, Kind, Problem, Remote, Resource, SpecError, TunnelSpec};
+pub use spec::{
+    ClusterOrigin, ForwardTarget, K8s, Kind, Problem, Remote, Resource, SpecError, TunnelSpec,
+};
 pub use workspace::{Error as WorkspaceError, Workspace};
