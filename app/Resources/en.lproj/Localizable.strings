@@ -250,3 +250,17 @@
 "form.forward.localHelp" = "Opens 127.0.0.1:%1$@, reachable from this Mac only. Leave empty to use the port of the cluster.";
 "form.forward.typePrompt" = "Type the name";
 "form.forward.localHelpAny" = "Reachable from this Mac only (127.0.0.1). Leave empty to use the port of the cluster.";
+"forward.connected" = "Connected to %1$@";
+"forward.reconnecting" = "Reconnecting: %1$@";
+"forward.error" = "Error: %1$@";
+"forward.localOnly" = "Local only";
+"badge.forward" = "Forward: reachable from this Mac only (127.0.0.1), not published";
+"detail.forwardService" = "Reaches Service %1$@, port %2$@";
+"detail.forwardPod" = "Reaches Pod %1$@, port %2$@";
+"detail.forwardCluster" = "Namespace %1$@ (cluster: %2$@)";
+"detail.forwardLocalOnly" = "Answers on this Mac only: nothing is published and no one else can reach it.";
+"detail.idleCountdown" = "Switches off in %1$@ min unless a connection opens";
+"detail.idleCountdownSoon" = "Switches off in less than a minute unless a connection opens";
+"row.deleteForwardYes" = "Delete";
+"row.deleteConfirmForward" = "The Forward is removed from TunnelBar. Nothing changes in the cluster.";
+"row.stopFirstForward" = "Switch the Forward off first.";
