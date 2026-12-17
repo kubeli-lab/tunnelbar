@@ -2,7 +2,18 @@ import SwiftUI
 
 /// What the panel row and the window detail both show for a Tunnel.
 extension TunnelView {
-    var active: Bool { state == .running || state == .starting }
+    /// Switched on. A Forward in Error still is: the engine stops retrying, and only switching it
+    /// off and on again starts it over.
+    var active: Bool {
+        if let forward {
+            if case .inactive = forward.state { return false }
+            return true
+        }
+        return state == .running || state == .starting
+    }
+
+    /// What the copy button puts on the clipboard: the public address, or a Forward's local one.
+    var address: String? { forward?.localAddress ?? url }
 
     var color: Color {
         switch state {
@@ -15,6 +26,7 @@ extension TunnelView {
 
     /// The state in words, then what it is about: never the color alone.
     var subtitle: String {
+        if let forward { return forward.state.line(idle: L("state.line", L("state.idle"), target)) }
         switch state {
         case .failed(let detail): return L("state.failedDetail", detail)
         case .starting: return L("state.starting")
@@ -29,13 +41,26 @@ extension TunnelView {
         case .named where spec.drivenNamed: return L("kind.managedTarget", spec.hostname, spec.target)
         case .named: return L("kind.namedTarget", spec.target)
         case .managed: return L("kind.managedTarget", spec.hostname, spec.target)
-        // A plain row for now, from `state`; issue #11 shows the typed `forward` state, pod and reason.
-        case .forward: return forward?.localAddress ?? ""
+        case .forward: return "\(spec.forwardResourceName):\(spec.forwardRemotePort)"
         }
     }
 
     var subtitleColor: Color {
-        if case .failed = state { .red } else { .secondary }
+        if case .failed = state { return .red }
+        return .secondary
+    }
+}
+
+extension ForwardStateView {
+    /// The state in words; `idle` is the line of a Forward that is switched off.
+    func line(idle: String) -> String {
+        switch self {
+        case .inactive: idle
+        case .starting: L("state.starting")
+        case .connected(let pod): L("forward.connected", pod)
+        case .reconnecting(let reason): L("forward.reconnecting", reason.text)
+        case .error(let reason): L("forward.error", reason.text)
+        }
     }
 }
 
@@ -63,7 +88,10 @@ struct LocationBadges: View {
     var body: some View {
         HStack(spacing: 4) {
             if let local {
-                if local.spec.inCluster {
+                if local.spec.kind == .forward {
+                    Image(systemName: "cable.connector").foregroundStyle(local.color).help(L("badge.forward"))
+                    LocalOnlyTag()
+                } else if local.spec.inCluster {
                     Image(systemName: "shippingbox").foregroundStyle(local.color).help(L("badge.cluster"))
                 } else {
                     Image(systemName: "laptopcomputer").foregroundStyle(local.color).help(L("badge.local"))
@@ -77,6 +105,16 @@ struct LocationBadges: View {
             }
         }
         .font(.subheadline)
+    }
+}
+
+/// A Forward is not a public address: it only answers on this Mac.
+struct LocalOnlyTag: View {
+    var body: some View {
+        Text(L("forward.localOnly")).font(.caption2).foregroundStyle(.secondary)
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .background(.quaternary, in: Capsule())
+            .help(L("badge.forward"))
     }
 }
 
@@ -220,7 +258,9 @@ extension TunnelEntry {
     }
 
     /// What VoiceOver reads for the whole row.
-    var spokenLabel: String { L("a11y.row", name, stateLine) }
+    var spokenLabel: String {
+        L("a11y.row", name, local?.forward == nil ? stateLine : L("a11y.row", stateLine, L("forward.localOnly")))
+    }
 }
 
 /// One tunnel in the list: state, name, places, and the state in words.
@@ -237,7 +277,10 @@ struct EntryRow: View {
                 }
                 Text(entry.stateLine).font(.subheadline)
                     .foregroundStyle(entry.local?.subtitleColor ?? .secondary)
-                    .lineLimit(1).truncationMode(.middle)
+                    .lineLimit(entry.local?.forward == nil ? 1 : 2).truncationMode(.middle)
+                if let address = entry.local?.forward?.localAddress {
+                    Text(address).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
         }
         .help(entry.name)

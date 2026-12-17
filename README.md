@@ -42,6 +42,8 @@ when nobody uses it any more.
   next to the icon. The window shows the health Cloudflare reports, the routes and the logs.
 - **Idle timeout.** A tunnel with no traffic stops after 30 minutes by default; set it globally or per tunnel.
 - **Kubernetes.** A domain tunnel can run as a `cloudflared` Deployment in a namespace, through `kubectl`.
+- **Forwards.** A port on this Mac, on `127.0.0.1` only, that reaches a Service or a Pod of a Kubernetes cluster.
+  Nothing is published and no Cloudflare token is needed.
 - **Discovery.** The form lists the Docker containers, Compose services and Kubernetes Services it finds. One
   click fills the name, the subdomain and the address.
 - **`cloudflared` included on demand.** Downloaded from the official release and verified against its checksum

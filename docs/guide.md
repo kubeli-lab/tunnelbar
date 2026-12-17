@@ -31,9 +31,10 @@ The words in **bold** are the labels you see in the app. A [French version](guid
 7. [Everyday use](#everyday-use)
 8. [Idle timeout](#idle-timeout)
 9. [Kubernetes](#kubernetes)
-10. [Where things are stored](#where-things-are-stored)
-11. [Troubleshooting](#troubleshooting)
-12. [Build from source](#build-from-source)
+10. [Forwards](#forwards)
+11. [Where things are stored](#where-things-are-stored)
+12. [Troubleshooting](#troubleshooting)
+13. [Build from source](#build-from-source)
 
 ## Five minutes to a first tunnel
 
@@ -61,6 +62,8 @@ else to set up.
   use it unless you give allowed e-mails.
 - **Cloudflare Access.** Before a request reaches your service, Cloudflare asks the visitor to sign in with a
   one-time code sent to an allowed e-mail. It needs Zero Trust enabled on the account. The free plan is enough.
+- **Forward.** A port on this Mac that leads to a Service or a Pod of a Kubernetes cluster. It is not published
+  and needs no Cloudflare account. See [Forwards](#forwards).
 - **cloudflared.** The program that carries the traffic. TunnelBar can download it for you.
 
 ## Install
@@ -256,6 +259,7 @@ Each line carries icons. The shape tells the state, so you never depend on color
 | Box | `cloudflared` runs as a pod in a Kubernetes cluster. |
 | Cloud | Exists in your Cloudflare account. Its color is the health Cloudflare reports: green *healthy*, orange *degraded*, red *down*, grey *never connected*. |
 | Timer | A Quick tunnel: it exists only while it runs. |
+| Plug and **Local only** | A Forward: it answers on this Mac only and publishes nothing. |
 
 A stopped Domain tunnel shows a red cloud. That is normal: *down* means no `cloudflared` is connected.
 
@@ -330,6 +334,37 @@ TunnelBar then creates, through `kubectl`, a `cloudflared` Deployment named `tun
 never on a command line. **Stop** scales the Deployment down to zero. The **Logs** show the pod's own output.
 
 `kubectl` must be installed and its context reachable.
+
+## Forwards
+
+A Forward opens a port on this Mac that leads to a Service or a Pod of a Kubernetes cluster, for example to
+reach a database from a tool on your Mac. It is not a tunnel: nothing goes through Cloudflare and nothing is
+published. The port listens on `127.0.0.1`, so only this Mac can use it. A Forward needs no API token, no
+Access e-mails and no hostname, and it works without a Cloudflare account.
+
+To create one, press ⌘N and choose **Forward**. Then choose:
+
+- **Cluster (kubeconfig context)**, then **Namespace**: both lists come from your kubeconfig and the cluster.
+  When you have several contexts, you choose one;
+- **Service or Pod**: Services come first, then Pods. Choosing a Service fills **Port in the cluster**, and the
+  list button next to it offers the other ports of that Service;
+- **Port on this Mac**: optional. When it is empty, the port of the cluster is used.
+
+**Name** starts as the name of the Service and can be changed. The form warns when another saved Forward, or
+another program on this Mac, already uses the local port. If the cluster cannot be reached, the form says why
+and the fields become text fields: you can still type or edit a Forward.
+
+A Forward has a **switch** in the panel, like a tunnel, and the same **Start** and **Stop** in the window. Its
+line says what it does: *Connected to* the pod, *Reconnecting:* with the reason (TunnelBar tries again by
+itself), or *Error:* with the reason (fix it, then switch the Forward off and on again). The copy button gives
+`127.0.0.1:<port>`. The window also shows the cluster, the namespace and the target.
+
+A Forward stops by itself when no connection is opened for the whole idle delay (see [Idle timeout](#idle-timeout)):
+its detail counts the minutes left. Starting a Forward switches off another one that uses the same local port.
+In both cases TunnelBar leaves a message that names the Forward. Quitting the app stops every Forward.
+
+**Edit** and **Delete…** work on a stopped Forward only. Deleting a Forward removes it from TunnelBar and changes
+nothing in the cluster.
 
 ## Where things are stored
 

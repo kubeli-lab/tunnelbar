@@ -145,6 +145,7 @@ final class TunnelbarModel {
 
     func reload() {
         guard let core else { return }
+        let forwardsOn = Set(tunnels.filter { $0.forward != nil && $0.active }.map(\.spec.id))
         let snapshot = core.snapshot()
         tunnels = snapshot.tunnels
         summary = snapshot.summary
@@ -158,6 +159,27 @@ final class TunnelbarModel {
         rebuildEntries()
         watchClusters()
         watchIdle()
+        announceDisplaced(core.takeDisplaced())
+        // The idle watch may stop with the last Forward that ran, before it reported the stop.
+        if tunnels.contains(where: { forwardsOn.contains($0.spec.id) && !$0.active }) {
+            Task { await reportIdleStops() }
+        }
+    }
+
+    /// The core stops what carried no traffic for its whole timeout, and names it here, once.
+    private func reportIdleStops() async {
+        guard let core else { return }
+        let stopped = await Task.detached { core.enforceIdleTimeout() }.value
+        guard !stopped.isEmpty else { return }
+        showSticky(L("message.idleStopped", stopped.joined(separator: ", ")))
+        reload()
+    }
+
+    /// A Forward the engine switched off because another one took its local port: said once, and
+    /// kept until read, like an idle stop.
+    private func announceDisplaced(_ displaced: [DisplacedView]) {
+        guard !displaced.isEmpty else { return }
+        showSticky(displaced.map { L("message.displaced", $0.stopped, $0.by) }.joined(separator: " "))
     }
 
     // MARK: Idle timeout
@@ -182,16 +204,12 @@ final class TunnelbarModel {
             idleLoop = nil
             return
         }
-        guard idleLoop == nil, let core else { return }
+        guard idleLoop == nil, core != nil else { return }
         idleLoop = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
                 if Task.isCancelled { break }
-                let stopped = await Task.detached { core.enforceIdleTimeout() }.value
-                if !stopped.isEmpty {
-                    self?.showSticky(L("message.idleStopped", stopped.joined(separator: ", ")))
-                    self?.reload()
-                }
+                await self?.reportIdleStops()
             }
         }
     }
@@ -286,6 +304,28 @@ final class TunnelbarModel {
     func kubeNamespaces(context: String) async throws -> [String] {
         guard let core else { return [] }
         return try await Task.detached { try core.kubeNamespaces(context: context) }.value
+    }
+
+    /// What the Forward form reads from the cluster. The first call starts the Forward engine
+    /// (about half a second); each one reaches the cluster: never on the main thread.
+    func forwardContexts() async throws -> [String] {
+        guard let core else { return [] }
+        return try await Task.detached { try core.forwardContexts() }.value
+    }
+
+    func forwardNamespaces(context: String) async throws -> [String] {
+        guard let core else { return [] }
+        return try await Task.detached { try core.forwardNamespaces(context: context) }.value
+    }
+
+    func forwardTargets(context: String, namespace: String) async throws -> [TargetView] {
+        guard let core else { return [] }
+        return try await Task.detached { try core.forwardTargets(context: context, namespace: namespace) }.value
+    }
+
+    /// The name of another saved Forward that listens on this local port, if there is one.
+    func forwardSharing(port: UInt16, except id: String?) -> String? {
+        tunnels.first { $0.spec.kind == .forward && $0.spec.id != id && $0.spec.forwardLocalPort == port }?.spec.name
     }
 
     func clusterLogs(_ id: String) async -> [String] {
