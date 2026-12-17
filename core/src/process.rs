@@ -139,6 +139,11 @@ impl Supervisor {
         self.bin = bin;
     }
 
+    /// There is a `cloudflared` to start: a start would not fail with `NotInstalled`.
+    pub fn installed(&self) -> bool {
+        self.bin.is_file()
+    }
+
     pub fn start(&self, spec: &TunnelSpec) -> Result<(), ProcessError> {
         self.start_with_env(spec, &[])
     }

@@ -13,6 +13,11 @@ impl Workspace {
     pub fn save(&self, api_token: Option<&str>, draft: TunnelSpec) -> Result<Saved> {
         let existing = self.find(&draft.id).ok();
         let mut spec = draft.normalized();
+        // What a run was started with is not what an edit leaves behind: a Tunnel that serves a
+        // cluster Service stops before it is changed, and starts again when the user says so.
+        if spec.is_chained() || existing.as_ref().is_some_and(TunnelSpec::is_chained) {
+            self.stop_and_wait(&spec.id);
+        }
         match &existing {
             None => {
                 // What Cloudflare creates is not the caller's to say.

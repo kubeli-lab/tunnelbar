@@ -39,7 +39,55 @@ pub(crate) struct LocalPort {
     v6: Option<TcpListener>,
 }
 
+/// A local port picked and held, so nothing else can take it between the pick and the moment the
+/// engine adopts it (`Manager::adopt_port`). A port that was only found free and released would
+/// be free for whoever asks next, which the system answers with the same port at once.
+pub struct HeldPort {
+    v4: std::net::TcpListener,
+    v6: Option<std::net::TcpListener>,
+}
+
+/// Ports tried for one that is free on both loopback addresses.
+const PICKS: usize = 20;
+
+impl HeldPort {
+    /// A free port on 127.0.0.1 and, when the Mac has IPv6, on [::1] too, held until it is dropped
+    /// or adopted. `None` when no such port was found.
+    pub fn pick() -> Option<Self> {
+        (0..PICKS).find_map(|_| {
+            let v4 = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).ok()?;
+            let port = v4.local_addr().ok()?.port();
+            match std::net::TcpListener::bind((Ipv6Addr::LOCALHOST, port)) {
+                Ok(v6) => Some(Self { v4, v6: Some(v6) }),
+                // Taken on [::1] only: another port.
+                Err(e) if e.kind() == ErrorKind::AddrInUse => None,
+                Err(_) => Some(Self { v4, v6: None }),
+            }
+        })
+    }
+
+    pub fn port(&self) -> u16 {
+        self.v4.local_addr().map_or(0, |addr| addr.port())
+    }
+}
+
 impl LocalPort {
+    /// Takes over a held port. Needs the runtime of the engine thread.
+    pub(crate) fn adopt(held: HeldPort) -> std::io::Result<Self> {
+        held.v4.set_nonblocking(true)?;
+        let v6 = match held.v6 {
+            Some(v6) => {
+                v6.set_nonblocking(true)?;
+                Some(TcpListener::from_std(v6)?)
+            }
+            None => None,
+        };
+        Ok(Self {
+            v4: TcpListener::from_std(held.v4)?,
+            v6,
+        })
+    }
+
     pub(crate) async fn bind(port: u16) -> Result<Self, Reason> {
         let v4 = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
             .await
@@ -338,4 +386,25 @@ async fn pipe<C: Cluster>(
     // A broken copy is a closed connection, not a Forward failure.
     let _ = tokio::io::copy_bidirectional(&mut socket, &mut upstream).await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn taken(port: u16) -> bool {
+        std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_held_port_is_nobodys_until_the_engine_has_it_and_free_again_after() {
+        let held = HeldPort::pick().expect("a free port");
+        let port = held.port();
+        assert_ne!(port, 0);
+        assert!(taken(port), "held from the pick");
+        let local = LocalPort::adopt(held).unwrap();
+        assert!(taken(port), "held by the engine");
+        drop(local);
+        assert!(!taken(port), "released with the Forward");
+    }
 }

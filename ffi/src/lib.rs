@@ -641,6 +641,7 @@ impl From<TunnelView> for workspace::TunnelStatus {
             logs: t.logs,
             // `entries::merge` does not read it.
             forward: None,
+            origin_forward: None,
             idle_minutes: t.idle_minutes,
         }
     }
@@ -1201,6 +1202,7 @@ mod tests {
             url: Some("127.0.0.1:15432".into()),
             logs: Vec::new(),
             forward,
+            origin_forward: None,
             idle_minutes: 30,
         }
     }

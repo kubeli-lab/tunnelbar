@@ -26,6 +26,7 @@ use crate::k8s::{self, ClusterState, KubeError, Kubectl};
 use crate::manage;
 use crate::process::{Notify, ProcessError, State, Supervisor};
 use crate::spec::{Kind, SpecError, TunnelSpec};
+use chain::Chains;
 pub use forwards::DiscoveryError;
 use forwards::Forwards;
 
@@ -92,6 +93,10 @@ pub struct TunnelStatus {
     pub logs: Vec<String>,
     /// A Forward only: what the engine says about it, read together with `state`.
     pub forward: Option<ForwardStatus>,
+    /// A Tunnel that serves a cluster Service only: the hidden Forward in front of it. While it
+    /// connects, the Tunnel is `Starting`; when it fails, the Tunnel is `Failed` and this keeps
+    /// the Forward's last status, with its typed reason, even though the Forward is switched off.
+    pub origin_forward: Option<ForwardStatus>,
     /// Minutes without traffic before it is stopped: its own setting, else the app-wide one;
     /// 0 = never.
     pub idle_minutes: u32,
@@ -231,34 +236,57 @@ const STOP_WAIT: Duration = Duration::from_secs(6);
 pub struct Workspace {
     env: Env,
     config: Mutex<Config>,
-    supervisor: Mutex<Supervisor>,
+    /// Shared with the coordinator threads of the Tunnels that serve a cluster Service.
+    supervisor: Arc<Mutex<Supervisor>>,
     /// Last known state of each in-cluster Tunnel, by saved id. Filled by `refresh_clusters`, so
     /// `tunnels()` stays instant and never waits on `kubectl`.
     clusters: Mutex<HashMap<String, ClusterState>>,
     /// How long each running Tunnel has been without traffic.
     idle: Mutex<IdleTracker>,
     /// The Forwards: they run in this process, on a thread that starts with the first one.
-    forwards: Forwards,
+    forwards: Arc<Forwards>,
+    /// The runs of the Tunnels that serve a cluster Service.
+    chains: Arc<Chains>,
+    /// What the app gave, and wakes the coordinators too.
+    notify: Notify,
 }
 
 impl Workspace {
     /// `notify` is called from a process thread whenever a state or an address changed.
     pub fn open(env: Env, notify: Notify) -> Result<Self> {
-        let forwards = Forwards::kube(Arc::clone(&notify));
-        Self::open_with(env, notify, forwards)
+        Self::open_with(env, notify, Forwards::kube)
     }
 
-    fn open_with(env: Env, notify: Notify, forwards: Forwards) -> Result<Self> {
+    /// `forwards` is given the callback the engine thread calls: the app's, and the one that wakes
+    /// the coordinators of the Tunnels that serve a cluster Service.
+    fn open_with(
+        env: Env,
+        notify: Notify,
+        forwards: impl FnOnce(Notify) -> Forwards,
+    ) -> Result<Self> {
         let config = Config::load(&env.config_path)?;
         let bin = env
             .cloudflared(&config.cloudflared_path)
             .unwrap_or_default();
+        let chains = Arc::new(Chains::new());
+        let notify: Notify = {
+            let (chains, app) = (Arc::clone(&chains), notify);
+            Arc::new(move || {
+                chains.wake();
+                app();
+            })
+        };
         Ok(Self {
-            supervisor: Mutex::new(Supervisor::with_notify(bin, notify)),
+            supervisor: Arc::new(Mutex::new(Supervisor::with_notify(
+                bin,
+                Arc::clone(&notify),
+            ))),
             config: Mutex::new(config),
             clusters: Mutex::new(HashMap::new()),
             idle: Mutex::new(IdleTracker::default()),
-            forwards,
+            forwards: Arc::new(forwards(Arc::clone(&notify))),
+            chains,
+            notify,
             env,
         })
     }
@@ -271,13 +299,14 @@ impl Workspace {
         clusters: HashMap<String, crate::forward::cluster::memory::MemoryCluster>,
         idle_minute: Duration,
     ) -> Result<Self> {
-        let forwards = Forwards::with_connector(Arc::clone(&notify), move || {
-            crate::forward::cluster::memory::MemoryConnector {
-                clusters: clusters.clone(),
-            }
+        Self::open_with(env, notify, move |notify| {
+            Forwards::with_connector(notify, move || {
+                crate::forward::cluster::memory::MemoryConnector {
+                    clusters: clusters.clone(),
+                }
+            })
+            .with_minute(idle_minute)
         })
-        .with_minute(idle_minute);
-        Self::open_with(env, notify, forwards)
     }
 
     // MARK: Reading
@@ -289,14 +318,32 @@ impl Workspace {
             (config.tunnels.clone(), config.idle_minutes)
         };
         let clusters = lock(&self.clusters).clone();
+        // Read before the supervisor is locked: the coordinators take them in the other order.
+        let chains = self.chains.snapshot();
         let supervisor = lock(&self.supervisor);
         specs
             .into_iter()
-            .map(|spec| {
+            .map(|mut spec| {
                 let idle_minutes = spec.idle_minutes.unwrap_or(default_idle);
                 let forward = (spec.kind == Kind::Forward).then(|| self.forwards.status(&spec.id));
+                let mut origin_forward = None;
                 let (state, url, logs) = if let Some(status) = &forward {
                     forward_view(&spec, status)
+                } else if spec.is_chained() {
+                    let live = self.forwards.status(&spec.id);
+                    let run = chains.get(&spec.id);
+                    if let (Some(origin), Some(run)) = (spec.origin.as_mut(), run) {
+                        // The port of this run, which a Quick tunnel only learns at its start.
+                        origin.local_port = run.local_port;
+                    }
+                    let (view, shown) = chain_view(
+                        &spec,
+                        run.map(|r| &r.phase),
+                        live,
+                        supervisor.status(&spec.id),
+                    );
+                    origin_forward = Some(shown);
+                    view
                 } else if spec.in_cluster() {
                     cluster_view(&spec, clusters.get(&spec.id))
                 } else {
@@ -308,6 +355,7 @@ impl Workspace {
                     url,
                     logs,
                     forward,
+                    origin_forward,
                     idle_minutes,
                 }
             })
@@ -380,6 +428,13 @@ impl Workspace {
     }
 }
 
+impl Drop for Workspace {
+    /// The coordinator threads hold the supervisor and the engine: they end with the workspace.
+    fn drop(&mut self) {
+        self.chains.cancel_all();
+    }
+}
+
 fn cluster_view(
     spec: &TunnelSpec,
     state: Option<&ClusterState>,
@@ -412,6 +467,33 @@ fn forward_view(
     (state, Some(spec.forward.local_address()), Vec::new())
 }
 
+/// A chained Tunnel's state is the pair's: `Starting` while the Forward connects and while
+/// `cloudflared` comes up, `Running` when `cloudflared` is up, `Failed` when the run ended with a
+/// reason. Returns the Forward's status to show beside it: the live one, or the last one before a
+/// failure switched it off.
+fn chain_view(
+    spec: &TunnelSpec,
+    phase: Option<&chain::Phase>,
+    live: ForwardStatus,
+    process: Option<crate::process::Status>,
+) -> ((RunState, Option<String>, Vec<String>), ForwardStatus) {
+    use chain::Phase;
+    match phase {
+        // No run: whatever `cloudflared` last did is what there is to show (nothing, once stopped).
+        None => (local_view(spec, process), live),
+        // Not started yet: what `cloudflared` logged in an earlier run is not about this one.
+        Some(Phase::Connecting) => ((RunState::Starting, None, Vec::new()), live),
+        Some(Phase::Serving) => (local_view(spec, process), live),
+        Some(Phase::Stopping(failure) | Phase::Failed(failure)) => {
+            let logs = process.map(|p| p.logs).unwrap_or_default();
+            (
+                (RunState::Failed(failure.text.clone()), None, logs),
+                failure.forward.clone().unwrap_or(live),
+            )
+        }
+    }
+}
+
 fn local_view(
     spec: &TunnelSpec,
     status: Option<crate::process::Status>,
@@ -436,12 +518,15 @@ fn local_view(
 }
 
 mod account;
+mod chain;
 mod cluster;
 mod forwards;
 mod idle_watch;
 mod lifecycle;
 mod save;
 
+#[cfg(test)]
+mod chain_tests;
 #[cfg(test)]
 mod forward_tests;
 #[cfg(test)]

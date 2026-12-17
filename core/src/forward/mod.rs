@@ -1,5 +1,6 @@
 //! Port forwards to Kubernetes: Forwards, Resolved pod resolution, Desired and Actual states.
-//! Imported from Kubeport, its engine unchanged: it has its own `Config`, `Manager` and
+//! Imported from Kubeport, its engine unchanged but for `HeldPort` (a local port that the caller
+//! picked and holds until the Manager adopts it): it has its own `Config`, `Manager` and
 //! `Session`, reached as `tunnelbar_core::forward::*` and never from the crate root.
 //!
 //! Unlike the rest of this crate, the engine is async and needs a tokio runtime.
@@ -37,6 +38,7 @@ pub(crate) fn test_port(name: u16) -> u16 {
 
 pub use cluster::kube::KubeEnv;
 pub use config::{Config, ConfigError, Field, Forward, IdleTimeout, Target};
+pub use forward::HeldPort;
 pub use manager::{Manager, ManagerError, Statuses};
 pub use session::{Notice, Session};
 pub use shell_env::{ShellEnv, login_shell_env};
