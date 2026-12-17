@@ -261,7 +261,8 @@ struct ForwardFields: View {
         do {
             let list = try await model.forwardContexts()
             contexts = .loaded(list)
-            if draft.context.isEmpty, let first = list.first { draft.context = first }
+            // Several clusters: the user chooses, a Forward must never reach the wrong one by default.
+            if draft.context.isEmpty, list.count == 1 { draft.context = list[0] }
         } catch {
             contexts = .failed(describe(error))
         }
