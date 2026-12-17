@@ -47,12 +47,18 @@ pub async fn targets(client: Client, namespace: &str) -> Result<Vec<TargetChoice
         .await
         .map_err(|e| e.to_string())?;
 
-    let mut choices: Vec<TargetChoice> = services.items.iter().filter_map(service_choice).collect();
+    Ok(choices(&services.items, &pods.items))
+}
+
+/// What the lists offer: forwardable Services by name, then the Pods by name. Pure, so an
+/// adapter that is not kube-rs offers the same order.
+pub(crate) fn choices(services: &[Service], pods: &[Pod]) -> Vec<TargetChoice> {
+    let mut choices: Vec<TargetChoice> = services.iter().filter_map(service_choice).collect();
     choices.sort_by(|a, b| target_name(a).cmp(target_name(b)));
-    let mut pod_choices: Vec<TargetChoice> = pods.items.iter().filter_map(pod_choice).collect();
+    let mut pod_choices: Vec<TargetChoice> = pods.iter().filter_map(pod_choice).collect();
     pod_choices.sort_by(|a, b| target_name(a).cmp(target_name(b)));
     choices.extend(pod_choices);
-    Ok(choices)
+    choices
 }
 
 fn target_name(choice: &TargetChoice) -> &str {

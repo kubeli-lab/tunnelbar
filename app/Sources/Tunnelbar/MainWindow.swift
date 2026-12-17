@@ -308,7 +308,8 @@ private struct TunnelDetail: View {
             HStack {
                 Text(url).textSelection(.enabled)
                 IconButton(title: L("row.copyUrl"), systemImage: "doc.on.doc") { model.copy(url) }
-                if let link = URL(string: url) {
+                // A Forward's address is `host:port`, not a link; issue #11 decides what opens it.
+                if spec.kind != .forward, let link = URL(string: url) {
                     IconButton(title: L("row.open"), systemImage: "safari") { NSWorkspace.shared.open(link) }
                 }
             }

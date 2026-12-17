@@ -1,21 +1,28 @@
 //! UniFFI bridge between `tunnelbar-core` and the SwiftUI app.
 //!
-//! Swift sees saved Tunnels with their live state, and the Cloudflare account's Tunnels. This
-//! crate only translates: records for Swift, errors for the UI, a listener for process threads.
+//! Swift sees saved Tunnels with their live state (a Forward has its typed state besides), the
+//! lists the creation form of a Forward reads from the cluster, and the Cloudflare account's
+//! Tunnels. This crate only translates: records for Swift, errors for the UI, a listener for process threads.
 //! What the app does lives in `tunnelbar_core::Workspace`. The core has no async runtime: process
 //! threads call `TunnelListener::changed` when a state changes; calls that reach the network or
 //! run `kubectl` block, so Swift runs them off the main thread. The Cloudflare API token is
 //! passed in per call: Swift keeps it in a file (mode 0600), the core never stores or logs it.
 
 use std::sync::Arc;
+use std::time::UNIX_EPOCH;
 
 use tunnelbar_core::api::{Account, RemoteTunnel, Route};
 use tunnelbar_core::cli::CliError;
 use tunnelbar_core::entries;
-use tunnelbar_core::workspace::{self, GlobalState, Listing, RunState as CoreRunState};
+use tunnelbar_core::forward::catalog::{PortChoice, TargetChoice};
+// Swift sees the core's own `Reason` under this name: it is the view of a cause.
+use tunnelbar_core::forward::{ForwardStatus, RealState, Reason as ReasonView, Target};
+use tunnelbar_core::workspace::{
+    self, DiscoveryError, GlobalState, Listing, RunState as CoreRunState,
+};
 use tunnelbar_core::{
-    ApiError, ConfigError, Env, Health, InstallError, K8s, Kind, KubeError, Problem, ProcessError,
-    Remote, SpecError, TunnelSpec, Workspace, discover, idle,
+    ApiError, ConfigError, Env, ForwardTarget, Health, InstallError, K8s, Kind, KubeError, Problem,
+    ProcessError, Remote, Resource, SpecError, TunnelSpec, Workspace, discover, idle,
 };
 
 uniffi::setup_scaffolding!();
@@ -25,22 +32,17 @@ pub enum KindView {
     Quick,
     Named,
     Managed,
+    /// A port of this Mac that reaches a Service or a Pod of a Kubernetes cluster.
+    Forward,
 }
 
-/// A Forward: a saved entry the app does not list yet.
-// Issue #11 gives the app a Forward case; until then the bridge leaves these entries out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NotShownYet;
-
-impl TryFrom<Kind> for KindView {
-    type Error = NotShownYet;
-
-    fn try_from(kind: Kind) -> std::result::Result<Self, NotShownYet> {
+impl From<Kind> for KindView {
+    fn from(kind: Kind) -> Self {
         match kind {
-            Kind::Quick => Ok(Self::Quick),
-            Kind::Named => Ok(Self::Named),
-            Kind::Managed => Ok(Self::Managed),
-            Kind::Forward => Err(NotShownYet),
+            Kind::Quick => Self::Quick,
+            Kind::Named => Self::Named,
+            Kind::Managed => Self::Managed,
+            Kind::Forward => Self::Forward,
         }
     }
 }
@@ -51,8 +53,18 @@ impl From<KindView> for Kind {
             KindView::Quick => Self::Quick,
             KindView::Named => Self::Named,
             KindView::Managed => Self::Managed,
+            KindView::Forward => Self::Forward,
         }
     }
+}
+
+/// What a Forward reaches in its namespace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ResourceKindView {
+    /// The pod behind the Service is looked up again whenever it changes.
+    Service,
+    /// One pod, by name.
+    Pod,
 }
 
 /// What the form edits and the panel lists.
@@ -75,8 +87,15 @@ pub struct SpecView {
     /// Managed: served on purpose with no Access in front.
     pub public: bool,
     /// Managed: run `cloudflared` as a Deployment in this Kubernetes namespace (empty = on this Mac).
+    /// Forward: the context and namespace of the cluster it reaches.
     pub k8s_context: String,
     pub k8s_namespace: String,
+    /// Forward: a Service or a Pod, and its name.
+    pub forward_resource_kind: ResourceKindView,
+    pub forward_resource_name: String,
+    /// Forward: the Service's port (or the Pod's) and the port listened on at `127.0.0.1`.
+    pub forward_remote_port: u16,
+    pub forward_local_port: u16,
     /// Named created by the app: its per-tunnel config file.
     pub config_path: String,
     /// Minutes without traffic before this tunnel is stopped; `None` = the app-wide setting,
@@ -84,14 +103,16 @@ pub struct SpecView {
     pub idle_minutes: Option<u32>,
 }
 
-impl TryFrom<TunnelSpec> for SpecView {
-    type Error = NotShownYet;
-
-    fn try_from(spec: TunnelSpec) -> std::result::Result<Self, NotShownYet> {
-        Ok(Self {
+impl From<TunnelSpec> for SpecView {
+    fn from(spec: TunnelSpec) -> Self {
+        let (forward_resource_kind, forward_resource_name) = match spec.forward.resource {
+            Resource::Service(name) => (ResourceKindView::Service, name),
+            Resource::Pod(name) => (ResourceKindView::Pod, name),
+        };
+        Self {
             id: spec.id,
             name: spec.name,
-            kind: spec.kind.try_into()?,
+            kind: spec.kind.into(),
             target: spec.target,
             allowed_mail: spec.allowed_mail,
             hostname: spec.hostname,
@@ -103,9 +124,13 @@ impl TryFrom<TunnelSpec> for SpecView {
             public: spec.public,
             k8s_context: spec.k8s.context,
             k8s_namespace: spec.k8s.namespace,
+            forward_resource_kind,
+            forward_resource_name,
+            forward_remote_port: spec.forward.remote_port,
+            forward_local_port: spec.forward.local_port,
             config_path: spec.config_path,
             idle_minutes: spec.idle_minutes,
-        })
+        }
     }
 }
 
@@ -130,10 +155,16 @@ impl From<SpecView> for TunnelSpec {
                 dns_record_id: view.dns_record_id,
                 access_app_id: view.access_app_id,
             },
+            forward: ForwardTarget {
+                resource: match view.forward_resource_kind {
+                    ResourceKindView::Service => Resource::Service(view.forward_resource_name),
+                    ResourceKindView::Pod => Resource::Pod(view.forward_resource_name),
+                },
+                remote_port: view.forward_remote_port,
+                local_port: view.forward_local_port,
+            },
             config_path: view.config_path,
             idle_minutes: view.idle_minutes,
-            // The app has no Forward to send yet.
-            forward: Default::default(),
         }
     }
 }
@@ -158,9 +189,90 @@ pub struct TunnelView {
     pub url: Option<String>,
     /// Last log lines, oldest first.
     pub logs: Vec<String>,
+    /// A Forward only: what the engine says about it, typed.
+    pub forward: Option<ForwardView>,
     /// Minutes without traffic before it is stopped (its own setting, else the app-wide one);
     /// 0 = never.
     pub idle_minutes: u32,
+}
+
+// The core's own cause of a Reconnecting or Error state, exported as it is: UniFFI checks each
+// variant below against the core type at compile time, so a new cause breaks the build here
+// until Swift can translate it, and no conversion code is needed.
+
+/// Cause of a Reconnecting or Error state, translated on the Swift side. `detail` is what the
+/// cluster or the system said, in its own words, for display after the translated message.
+#[uniffi::remote(Enum)]
+pub enum ReasonView {
+    // Transient causes (Reconnecting); ApiError is an Error for a client error that a retry
+    // cannot fix.
+    ConnectingToCluster,
+    SearchingPod,
+    NoReadyPod,
+    PodNotReady { pod: String },
+    ApiUnreachable { detail: String },
+    ApiError { code: u16, detail: String },
+    // Causes that need human action (Error).
+    PortInUse { port: u16 },
+    PortUnavailable { port: u16, detail: String },
+    AuthFailed { detail: String },
+    AccessDenied { detail: String },
+    NotFound { detail: String },
+    ServiceNotFound { namespace: String, service: String },
+    ExternalNameService,
+    ServiceWithoutSelector,
+    PortNotExposed { port: u16 },
+    InvalidTargetPort { value: i32 },
+    ContextMissing { context: String },
+    Kubeconfig { detail: String },
+}
+
+/// What a Forward is doing.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum ForwardStateView {
+    /// Switched off: its local port is closed.
+    Inactive,
+    /// Switched on, and the engine has not reported yet.
+    Starting,
+    /// The local port is listening and `pod` receives new connections.
+    Connected { pod: String },
+    /// A cause that heals on its own: the engine retries.
+    Reconnecting { reason: ReasonView },
+    /// A cause that needs human action: no more retries until it is switched off and on.
+    Error { reason: ReasonView },
+}
+
+/// A Forward as the engine sees it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ForwardView {
+    pub state: ForwardStateView,
+    /// When the idle timeout switches it off if no connection is opened before then, seconds
+    /// since the epoch. `None` = no countdown (not active, never idle, or a connection is open).
+    pub idle_deadline_unix: Option<u64>,
+    /// Where it listens, `127.0.0.1:<port>`.
+    pub local_address: String,
+}
+
+impl ForwardView {
+    fn new(spec: &TunnelSpec, status: ForwardStatus) -> Self {
+        let state = match (status.active, status.real) {
+            (false, _) => ForwardStateView::Inactive,
+            (true, None) => ForwardStateView::Starting,
+            (true, Some(RealState::Connected { pod })) => ForwardStateView::Connected { pod },
+            (true, Some(RealState::Reconnecting(reason))) => {
+                ForwardStateView::Reconnecting { reason }
+            }
+            (true, Some(RealState::Error(reason))) => ForwardStateView::Error { reason },
+        };
+        Self {
+            state,
+            idle_deadline_unix: status
+                .idle_deadline
+                .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
+                .map(|since| since.as_secs()),
+            local_address: spec.forward.local_address(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -246,6 +358,22 @@ pub enum TunnelbarError {
     Network { detail: String },
     #[error("cannot install cloudflared: {detail}")]
     Install { detail: String },
+    /// A list for the Forward form could not be read: the cluster was not reached, or the context
+    /// is not in the kubeconfig. The reason is typed like a Forward's.
+    #[error("cluster: {reason}")]
+    Cluster { reason: ReasonView },
+    /// A list for the Forward form: the cluster answered with an error, in its own words.
+    #[error("cluster: {detail}")]
+    ClusterApi { detail: String },
+}
+
+impl From<DiscoveryError> for TunnelbarError {
+    fn from(e: DiscoveryError) -> Self {
+        match e {
+            DiscoveryError::Cluster(reason) => Self::Cluster { reason },
+            DiscoveryError::Api(detail) => Self::ClusterApi { detail },
+        }
+    }
 }
 
 impl From<InstallError> for TunnelbarError {
@@ -390,6 +518,51 @@ pub struct CliStatus {
     pub cert_path: String,
 }
 
+/// A port a Service or a Pod offers.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PortView {
+    pub port: u16,
+    pub name: Option<String>,
+}
+
+/// What a Forward can reach, as the cluster offers it to the form.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TargetView {
+    pub kind: ResourceKindView,
+    pub name: String,
+    pub ports: Vec<PortView>,
+}
+
+impl From<PortChoice> for PortView {
+    fn from(p: PortChoice) -> Self {
+        Self {
+            port: p.port,
+            name: p.name,
+        }
+    }
+}
+
+impl From<TargetChoice> for TargetView {
+    fn from(t: TargetChoice) -> Self {
+        let (kind, name) = match t.target {
+            Target::Service(name) => (ResourceKindView::Service, name),
+            Target::Pod(name) => (ResourceKindView::Pod, name),
+        };
+        Self {
+            kind,
+            name,
+            ports: t.ports.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// A Forward the engine switched off because another one took its local port, by name.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DisplacedView {
+    pub stopped: String,
+    pub by: String,
+}
+
 /// Implemented on the Swift side. Called from a process thread, never the main thread.
 #[uniffi::export(callback_interface)]
 pub trait TunnelListener: Send + Sync {
@@ -416,6 +589,7 @@ impl From<workspace::Error> for TunnelbarError {
             E::Api(e) => e.into(),
             E::Kube(e) => e.into(),
             E::Install(e) => e.into(),
+            E::Discovery(e) => e.into(),
         }
     }
 }
@@ -442,17 +616,17 @@ impl From<RunState> for CoreRunState {
     }
 }
 
-impl TryFrom<workspace::TunnelStatus> for TunnelView {
-    type Error = NotShownYet;
-
-    fn try_from(t: workspace::TunnelStatus) -> std::result::Result<Self, NotShownYet> {
-        Ok(Self {
-            spec: t.spec.try_into()?,
+impl From<workspace::TunnelStatus> for TunnelView {
+    fn from(t: workspace::TunnelStatus) -> Self {
+        let forward = t.forward.map(|status| ForwardView::new(&t.spec, status));
+        Self {
+            spec: t.spec.into(),
             state: t.state.into(),
             url: t.url,
             logs: t.logs,
+            forward,
             idle_minutes: t.idle_minutes,
-        })
+        }
     }
 }
 
@@ -463,6 +637,8 @@ impl From<TunnelView> for workspace::TunnelStatus {
             state: t.state.into(),
             url: t.url,
             logs: t.logs,
+            // `entries::merge` does not read it.
+            forward: None,
             idle_minutes: t.idle_minutes,
         }
     }
@@ -576,18 +752,9 @@ impl From<workspace::CliStatus> for CliStatus {
 
 impl From<workspace::Snapshot> for Snapshot {
     fn from(s: workspace::Snapshot) -> Self {
-        // The app lists what it can show, so what it counts must be the same set.
-        let shown: Vec<workspace::TunnelStatus> = s
-            .tunnels
-            .into_iter()
-            .filter(|t| t.spec.kind != Kind::Forward)
-            .collect();
-        let summary = workspace::Summary::of(&shown);
+        let summary = s.summary;
         Self {
-            tunnels: shown
-                .into_iter()
-                .filter_map(|t| TunnelView::try_from(t).ok())
-                .collect(),
+            tunnels: s.tunnels.into_iter().map(Into::into).collect(),
             summary: SummaryView {
                 global: match summary.global {
                     GlobalState::Idle => GlobalStateView::Idle,
@@ -715,9 +882,30 @@ pub fn spec_facts(spec: SpecView) -> SpecFacts {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum SpecProblem {
     Name,
+    /// The URL or name to expose; a Forward: the Service or Pod to reach.
     Target,
     Hostname,
     Mails,
+    /// A Forward: no kubeconfig context chosen.
+    Context,
+    /// A Forward: no valid namespace.
+    Namespace,
+    /// A Forward: a port is 0.
+    Port,
+}
+
+impl From<Problem> for SpecProblem {
+    fn from(problem: Problem) -> Self {
+        match problem {
+            Problem::Name => Self::Name,
+            Problem::Target => Self::Target,
+            Problem::Hostname => Self::Hostname,
+            Problem::Mails => Self::Mails,
+            Problem::Context => Self::Context,
+            Problem::Namespace => Self::Namespace,
+            Problem::Port => Self::Port,
+        }
+    }
 }
 
 /// The first thing that stops a draft from being saved, before any round trip. `creating`: the
@@ -726,14 +914,7 @@ pub enum SpecProblem {
 pub fn spec_problem(spec: SpecView, creating: bool) -> Option<SpecProblem> {
     TunnelSpec::from(spec)
         .first_problem(creating)
-        .map(|problem| match problem {
-            Problem::Name => SpecProblem::Name,
-            Problem::Target => SpecProblem::Target,
-            Problem::Hostname => SpecProblem::Hostname,
-            Problem::Mails => SpecProblem::Mails,
-            // The form cannot make a Forward yet: issue #11 gives these their own cases.
-            Problem::Context | Problem::Namespace | Problem::Port => SpecProblem::Target,
-        })
+        .map(Into::into)
 }
 
 /// The idle timeouts a user can pick, in minutes; 0 = never.
@@ -781,12 +962,7 @@ impl Tunnelbar {
     pub fn save(&self, api_token: Option<String>, spec: SpecView) -> Result<Saved> {
         let saved = self.ws.save(api_token.as_deref(), spec.into())?;
         Ok(Saved {
-            spec: saved
-                .spec
-                .try_into()
-                .map_err(|NotShownYet| TunnelbarError::InvalidSpec {
-                    detail: "this app does not edit a Forward yet".into(),
-                })?,
+            spec: saved.spec.into(),
             restart_needed: saved.restart_needed,
         })
     }
@@ -845,6 +1021,39 @@ impl Tunnelbar {
         Ok(self.ws.kube_namespaces(&context)?)
     }
 
+    /// The kubeconfig contexts a Forward can use, sorted. The first call starts the Forward engine,
+    /// which asks the login shell for its environment: it takes a moment. Blocks: call off the
+    /// main thread.
+    pub fn forward_contexts(&self) -> Result<Vec<String>> {
+        Ok(self.ws.forward_contexts()?)
+    }
+
+    /// The namespaces of a context, sorted. Network: blocks, call off the main thread.
+    pub fn forward_namespaces(&self, context: String) -> Result<Vec<String>> {
+        Ok(self.ws.forward_namespaces(&context)?)
+    }
+
+    /// What a Forward can reach in a namespace: the Services that have pods behind them, with
+    /// their ports, then the running Pods. Network: blocks, call off the main thread.
+    pub fn forward_targets(&self, context: String, namespace: String) -> Result<Vec<TargetView>> {
+        Ok(self
+            .ws
+            .forward_targets(&context, &namespace)?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+
+    /// Forwards the engine switched off since the last call because another Forward took their
+    /// local port, by name. Call it when notified, like `enforce_idle_timeout`.
+    pub fn take_displaced(&self) -> Vec<DisplacedView> {
+        self.ws
+            .take_displaced()
+            .into_iter()
+            .map(|(stopped, by)| DisplacedView { stopped, by })
+            .collect()
+    }
+
     /// The domain new subdomains go under; empty when unknown.
     /// Network: blocks, call off the main thread.
     pub fn suggest_domain(&self, api_token: Option<String>) -> String {
@@ -867,7 +1076,9 @@ impl Tunnelbar {
     }
 
     /// Stops the running Tunnels that carried no traffic for their whole idle timeout and returns
-    /// their names. Call it every half minute or so. Network: call off the main thread.
+    /// their names, Forwards included (the engine stopped those: this reports each once). Call it
+    /// every half minute or so while `SummaryView::needs_idle_watch`. Network: call off the main
+    /// thread.
     pub fn enforce_idle_timeout(&self) -> Vec<String> {
         self.ws.enforce_idle_timeout()
     }
@@ -960,8 +1171,36 @@ mod tests {
             target: "http://localhost:3000".into(),
             ..TunnelSpec::default()
         }
-        .try_into()
-        .unwrap()
+        .into()
+    }
+
+    fn forward_spec() -> TunnelSpec {
+        TunnelSpec {
+            id: "f1".into(),
+            name: "db".into(),
+            kind: Kind::Forward,
+            k8s: K8s {
+                context: "dev".into(),
+                namespace: "data".into(),
+            },
+            forward: ForwardTarget {
+                resource: Resource::Service("postgres".into()),
+                remote_port: 5432,
+                local_port: 15432,
+            },
+            ..TunnelSpec::default()
+        }
+    }
+
+    fn status(forward: Option<ForwardStatus>, state: CoreRunState) -> workspace::TunnelStatus {
+        workspace::TunnelStatus {
+            spec: forward_spec(),
+            state,
+            url: Some("127.0.0.1:15432".into()),
+            logs: Vec::new(),
+            forward,
+            idle_minutes: 30,
+        }
     }
 
     #[test]
@@ -981,7 +1220,7 @@ mod tests {
     }
 
     #[test]
-    fn a_forward_is_left_out_of_what_the_app_sees() {
+    fn a_saved_forward_is_in_the_snapshot_with_its_forward_fields() {
         let dir =
             std::env::temp_dir().join(format!("tunnelbar-ffi-{}-forward", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -999,7 +1238,7 @@ namespace = "data"
 [tunnel.forward]
 resource = { service = "postgres" }
 remote_port = 5432
-local_port = 5432
+local_port = 15432
 "#,
         )
         .unwrap();
@@ -1010,9 +1249,323 @@ local_port = 5432
         .unwrap();
         core.save(None, quick()).unwrap();
         let snapshot = core.snapshot();
-        assert_eq!(snapshot.tunnels.len(), 1);
-        assert_eq!(snapshot.tunnels[0].spec.id, "q1");
+        assert_eq!(snapshot.tunnels.len(), 2);
+        let forward = &snapshot.tunnels[0];
+        assert_eq!(forward.spec.kind, KindView::Forward);
+        assert_eq!(forward.spec.forward_resource_name, "postgres");
+        assert_eq!(forward.spec.forward_remote_port, 5432);
+        assert_eq!(forward.state, RunState::Idle);
+        assert_eq!(
+            forward.forward,
+            Some(ForwardView {
+                state: ForwardStateView::Inactive,
+                idle_deadline_unix: None,
+                local_address: "127.0.0.1:15432".into(),
+            })
+        );
+        assert_eq!(snapshot.tunnels[1].forward, None, "a Quick Tunnel has none");
+        // Switched off, nothing displaced, and nothing asked of the cluster.
+        assert!(core.take_displaced().is_empty());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_forwards_typed_state_and_idle_deadline_reach_the_view() {
+        let at = |secs| UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        let active = |real, idle_deadline| ForwardStatus {
+            active: true,
+            real,
+            idle_deadline,
+        };
+        let state = |s: ForwardStatus| ForwardView::new(&forward_spec(), s).state;
+        assert_eq!(
+            state(active(
+                Some(RealState::Connected { pod: "pg-0".into() }),
+                None
+            )),
+            ForwardStateView::Connected { pod: "pg-0".into() }
+        );
+        assert_eq!(
+            state(active(
+                Some(RealState::Reconnecting(ReasonView::NoReadyPod)),
+                None
+            )),
+            ForwardStateView::Reconnecting {
+                reason: ReasonView::NoReadyPod
+            }
+        );
+        let denied = ReasonView::AccessDenied {
+            detail: "forbidden".into(),
+        };
+        assert_eq!(
+            state(active(Some(RealState::Error(denied.clone())), None)),
+            ForwardStateView::Error { reason: denied }
+        );
+        assert_eq!(state(active(None, None)), ForwardStateView::Starting);
+        // Not active: whatever the engine remembers, the switch is off.
+        assert_eq!(
+            state(ForwardStatus {
+                active: false,
+                real: Some(RealState::Connected { pod: "pg-0".into() }),
+                idle_deadline: None,
+            }),
+            ForwardStateView::Inactive
+        );
+        let view = ForwardView::new(
+            &forward_spec(),
+            active(
+                Some(RealState::Connected { pod: "pg-0".into() }),
+                Some(at(1_800_000_000)),
+            ),
+        );
+        assert_eq!(view.idle_deadline_unix, Some(1_800_000_000));
+        assert_eq!(view.local_address, "127.0.0.1:15432");
+    }
+
+    #[test]
+    fn the_snapshot_and_its_summary_count_the_forwards() {
+        let connected = ForwardStatus {
+            active: true,
+            real: Some(RealState::Connected { pod: "pg-0".into() }),
+            idle_deadline: None,
+        };
+        let broken = ForwardStatus {
+            active: true,
+            real: Some(RealState::Error(ReasonView::PortInUse { port: 15432 })),
+            idle_deadline: None,
+        };
+        let snapshot = |tunnels: Vec<workspace::TunnelStatus>| {
+            let (dir, core) = core_in("summary");
+            let mut snapshot = core.ws.snapshot();
+            let _ = std::fs::remove_dir_all(dir);
+            snapshot.summary = workspace::Summary::of(&tunnels);
+            snapshot.tunnels = tunnels;
+            Snapshot::from(snapshot)
+        };
+        let ok = snapshot(vec![status(Some(connected), CoreRunState::Running)]);
+        assert_eq!(ok.tunnels.len(), 1);
+        assert_eq!(ok.summary.running, 1);
+        assert_eq!(ok.summary.global, GlobalStateView::Active);
+        assert!(ok.summary.quit_stops_tunnels);
+        assert!(ok.summary.needs_idle_watch);
+        assert!(matches!(
+            ok.tunnels[0].forward.as_ref().unwrap().state,
+            ForwardStateView::Connected { .. }
+        ));
+        let failed = snapshot(vec![status(
+            Some(broken),
+            CoreRunState::Failed("port 15432 already in use".into()),
+        )]);
+        assert_eq!(failed.summary.global, GlobalStateView::Error);
+        assert_eq!(
+            failed.tunnels[0].state,
+            RunState::Failed {
+                detail: "port 15432 already in use".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_forward_survives_the_trip_through_the_view() {
+        for resource in [
+            Resource::Service("postgres".into()),
+            Resource::Pod("postgres-0".into()),
+        ] {
+            let spec = TunnelSpec {
+                forward: ForwardTarget {
+                    resource,
+                    remote_port: 5432,
+                    local_port: 15432,
+                },
+                idle_minutes: Some(5),
+                ..forward_spec()
+            };
+            let view = SpecView::from(spec.clone());
+            assert_eq!(view.kind, KindView::Forward);
+            assert_eq!(view.k8s_context, "dev");
+            assert_eq!(view.k8s_namespace, "data");
+            assert_eq!(view.forward_local_port, 15432);
+            assert_eq!(TunnelSpec::from(view), spec);
+        }
+        // A spec that is not a Forward keeps the defaults of the Forward fields, both ways.
+        let quick = quick();
+        assert_eq!(quick.forward_resource_kind, ResourceKindView::Service);
+        assert_eq!(quick.forward_resource_name, "");
+        assert_eq!(
+            (quick.forward_remote_port, quick.forward_local_port),
+            (0, 0)
+        );
+        assert_eq!(SpecView::from(TunnelSpec::from(quick.clone())), quick);
+    }
+
+    #[test]
+    fn every_problem_of_a_draft_has_a_case_swift_can_name() {
+        let with = |change: &dyn Fn(&mut TunnelSpec)| {
+            let mut spec = forward_spec();
+            change(&mut spec);
+            spec_problem(SpecView::from(spec), true)
+        };
+        assert_eq!(with(&|_| {}), None);
+        assert_eq!(with(&|s| s.name = " ".into()), Some(SpecProblem::Name));
+        assert_eq!(
+            with(&|s| s.forward.resource = Resource::Pod(String::new())),
+            Some(SpecProblem::Target)
+        );
+        assert_eq!(with(&|s| s.k8s.context.clear()), Some(SpecProblem::Context));
+        assert_eq!(
+            with(&|s| s.k8s.namespace = "Not Valid".into()),
+            Some(SpecProblem::Namespace)
+        );
+        assert_eq!(
+            with(&|s| s.forward.remote_port = 0),
+            Some(SpecProblem::Port)
+        );
+        assert_eq!(with(&|s| s.forward.local_port = 0), Some(SpecProblem::Port));
+        // The cases a Forward never meets still come out as themselves.
+        let managed = SpecView {
+            kind: KindView::Managed,
+            ..quick()
+        };
+        assert_eq!(spec_problem(managed, true), Some(SpecProblem::Hostname));
+        let open_quick = SpecView {
+            target: String::new(),
+            ..quick()
+        };
+        assert_eq!(spec_problem(open_quick, true), Some(SpecProblem::Target));
+        // A Managed Tunnel with a hostname, no mail to let in and not public.
+        let mails = SpecView {
+            kind: KindView::Managed,
+            hostname: "app.example.com".into(),
+            ..quick()
+        };
+        assert_eq!(spec_problem(mails, true), Some(SpecProblem::Mails));
+    }
+
+    /// Adding a `Reason` to the core breaks this match, and so the build, until the app can say
+    /// what it means: the list is every cause, once, in the order of the core's enum.
+    #[test]
+    fn every_reason_reaches_swift_with_its_fields() {
+        let all = [
+            ReasonView::ConnectingToCluster,
+            ReasonView::SearchingPod,
+            ReasonView::NoReadyPod,
+            ReasonView::PodNotReady { pod: "p".into() },
+            ReasonView::ApiUnreachable { detail: "d".into() },
+            ReasonView::ApiError {
+                code: 500,
+                detail: "d".into(),
+            },
+            ReasonView::PortInUse { port: 1 },
+            ReasonView::PortUnavailable {
+                port: 1,
+                detail: "d".into(),
+            },
+            ReasonView::AuthFailed { detail: "d".into() },
+            ReasonView::AccessDenied { detail: "d".into() },
+            ReasonView::NotFound { detail: "d".into() },
+            ReasonView::ServiceNotFound {
+                namespace: "n".into(),
+                service: "s".into(),
+            },
+            ReasonView::ExternalNameService,
+            ReasonView::ServiceWithoutSelector,
+            ReasonView::PortNotExposed { port: 80 },
+            ReasonView::InvalidTargetPort { value: -1 },
+            ReasonView::ContextMissing {
+                context: "c".into(),
+            },
+            ReasonView::Kubeconfig { detail: "d".into() },
+        ];
+        let position = |reason: &ReasonView| match reason {
+            ReasonView::ConnectingToCluster => 0,
+            ReasonView::SearchingPod => 1,
+            ReasonView::NoReadyPod => 2,
+            ReasonView::PodNotReady { .. } => 3,
+            ReasonView::ApiUnreachable { .. } => 4,
+            ReasonView::ApiError { .. } => 5,
+            ReasonView::PortInUse { .. } => 6,
+            ReasonView::PortUnavailable { .. } => 7,
+            ReasonView::AuthFailed { .. } => 8,
+            ReasonView::AccessDenied { .. } => 9,
+            ReasonView::NotFound { .. } => 10,
+            ReasonView::ServiceNotFound { .. } => 11,
+            ReasonView::ExternalNameService => 12,
+            ReasonView::ServiceWithoutSelector => 13,
+            ReasonView::PortNotExposed { .. } => 14,
+            ReasonView::InvalidTargetPort { .. } => 15,
+            ReasonView::ContextMissing { .. } => 16,
+            ReasonView::Kubeconfig { .. } => 17,
+        };
+        let positions: Vec<usize> = all.iter().map(position).collect();
+        assert_eq!(positions, (0..all.len()).collect::<Vec<_>>());
+        // Each one, as a Forward's state: the reason comes out unchanged.
+        for reason in all {
+            let status = ForwardStatus {
+                active: true,
+                real: Some(RealState::Error(reason.clone())),
+                idle_deadline: None,
+            };
+            assert_eq!(
+                ForwardView::new(&forward_spec(), status).state,
+                ForwardStateView::Error { reason }
+            );
+        }
+    }
+
+    #[test]
+    fn what_the_form_reads_from_the_cluster_reaches_swift_typed() {
+        let targets: Vec<TargetView> = [
+            TargetChoice {
+                target: Target::Service("web".into()),
+                ports: vec![PortChoice {
+                    port: 80,
+                    name: Some("http".into()),
+                }],
+            },
+            TargetChoice {
+                target: Target::Pod("db-0".into()),
+                ports: vec![],
+            },
+        ]
+        .into_iter()
+        .map(Into::into)
+        .collect();
+        assert_eq!(
+            targets,
+            [
+                TargetView {
+                    kind: ResourceKindView::Service,
+                    name: "web".into(),
+                    ports: vec![PortView {
+                        port: 80,
+                        name: Some("http".into())
+                    }],
+                },
+                TargetView {
+                    kind: ResourceKindView::Pod,
+                    name: "db-0".into(),
+                    ports: vec![],
+                },
+            ]
+        );
+        assert_eq!(
+            TunnelbarError::from(workspace::Error::from(DiscoveryError::Cluster(
+                ReasonView::ContextMissing {
+                    context: "nowhere".into()
+                }
+            ))),
+            TunnelbarError::Cluster {
+                reason: ReasonView::ContextMissing {
+                    context: "nowhere".into()
+                }
+            }
+        );
+        assert_eq!(
+            TunnelbarError::from(DiscoveryError::Api("forbidden".into())),
+            TunnelbarError::ClusterApi {
+                detail: "forbidden".into()
+            }
+        );
     }
 
     #[test]

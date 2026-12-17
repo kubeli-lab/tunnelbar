@@ -19,6 +19,7 @@ use futures::stream::BoxStream;
 use k8s_openapi::api::core::v1::{Pod, Service};
 use tokio::io::{AsyncRead, AsyncWrite};
 
+use crate::forward::catalog::TargetChoice;
 use crate::forward::state::Reason;
 
 /// A cluster error, already sorted: `Fatal` needs human action, `Transient` heals.
@@ -71,6 +72,15 @@ pub trait Cluster: Clone + Send + Sync + 'static {
         pod: &str,
         port: u16,
     ) -> impl Future<Output = Result<PodStream, Fault>> + Send;
+
+    /// The namespaces, sorted: what the creation form offers. The error is the API's, for display.
+    fn namespaces(&self) -> impl Future<Output = Result<Vec<String>, String>> + Send;
+
+    /// The Services a Forward can reach in `namespace`, then its running Pods.
+    fn targets(
+        &self,
+        namespace: &str,
+    ) -> impl Future<Output = Result<Vec<TargetChoice>, String>> + Send;
 }
 
 /// Hands out a `Cluster` per Context, reading the kubeconfig the config points to.

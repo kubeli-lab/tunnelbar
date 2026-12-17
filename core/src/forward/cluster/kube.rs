@@ -15,6 +15,7 @@ use kube::{Client, Config as KubeConfig};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::{Cluster, Connector, Fault, PodEvent, PodFilter, PodStream};
+use crate::forward::catalog::{self, TargetChoice};
 use crate::forward::shell_env::ShellEnv;
 use crate::forward::state::Reason;
 
@@ -206,6 +207,14 @@ impl Cluster for KubeCluster {
             stream,
             _forwarder: forwarder,
         }))
+    }
+
+    async fn namespaces(&self) -> Result<Vec<String>, String> {
+        catalog::namespaces(self.client.clone()).await
+    }
+
+    async fn targets(&self, namespace: &str) -> Result<Vec<TargetChoice>, String> {
+        catalog::targets(self.client.clone(), namespace).await
     }
 }
 

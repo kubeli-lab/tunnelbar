@@ -86,6 +86,7 @@ mod tests {
             state,
             url: None,
             logs: Vec::new(),
+            forward: None,
             idle_minutes: 30,
         }
     }

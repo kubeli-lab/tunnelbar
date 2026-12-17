@@ -2,7 +2,7 @@
 //! is a channel, and a connection is a `tokio::io::duplex` whose far end writes the name
 //! of the pod that served it, then echoes.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -14,10 +14,13 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::broadcast;
 
 use super::{Cluster, Connector, Fault, PodEvent, PodFilter, PodStream};
+use crate::forward::catalog::{self, TargetChoice};
 use crate::forward::state::Reason;
 
 #[derive(Default)]
 struct Inner {
+    /// Namespaces with nothing in them, which no Service or pod would otherwise bring.
+    namespaces: BTreeSet<String>,
     services: HashMap<(String, String), Service>,
     pods: BTreeMap<(String, String), Pod>,
     /// Faults returned by the next `connect` calls, in order.
@@ -38,6 +41,15 @@ impl MemoryCluster {
             inner: Arc::default(),
             events: broadcast::channel(64).0,
         }
+    }
+
+    /// A namespace that exists whether or not it holds anything.
+    pub fn set_namespace(&self, namespace: &str) {
+        self.inner
+            .lock()
+            .unwrap()
+            .namespaces
+            .insert(namespace.into());
     }
 
     pub fn set_service(&self, namespace: &str, service: Service) {
@@ -162,6 +174,33 @@ impl Cluster for MemoryCluster {
             }
         });
         Ok(Box::new(near))
+    }
+
+    async fn namespaces(&self) -> Result<Vec<String>, String> {
+        let inner = self.inner.lock().unwrap();
+        let mut names = inner.namespaces.clone();
+        names.extend(inner.services.keys().map(|(ns, _)| ns.clone()));
+        names.extend(inner.pods.keys().map(|(ns, _)| ns.clone()));
+        Ok(names.into_iter().collect())
+    }
+
+    /// The API filters on `status.phase=Running` itself; here every pod set counts as running.
+    async fn targets(&self, namespace: &str) -> Result<Vec<TargetChoice>, String> {
+        let inner = self.inner.lock().unwrap();
+        let in_namespace = |ns: &String| ns == namespace;
+        let services: Vec<Service> = inner
+            .services
+            .iter()
+            .filter(|((ns, _), _)| in_namespace(ns))
+            .map(|(_, service)| service.clone())
+            .collect();
+        let pods: Vec<Pod> = inner
+            .pods
+            .iter()
+            .filter(|((ns, _), _)| in_namespace(ns))
+            .map(|(_, pod)| pod.clone())
+            .collect();
+        Ok(catalog::choices(&services, &pods))
     }
 }
 

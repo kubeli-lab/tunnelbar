@@ -1,6 +1,7 @@
 //! Kubernetes, and finding services to put behind a Tunnel.
 
 use super::*;
+use crate::forward::catalog::TargetChoice;
 
 impl Workspace {
     // MARK: Kubernetes
@@ -28,6 +29,42 @@ impl Workspace {
     /// Namespaces of a cluster (empty context = the current one).
     pub fn kube_namespaces(&self, context: &str) -> Result<Vec<String>> {
         Ok(self.kubectl()?.namespaces(context)?)
+    }
+
+    // MARK: Forwards
+
+    /// What the engine says about a saved Forward; `None` when `id` is not one. The same status
+    /// `tunnels()` reads, with the typed state, the connected pod and the idle deadline.
+    pub fn forward_status(&self, id: &str) -> Option<ForwardStatus> {
+        let spec = self.find(id).ok()?;
+        (spec.kind == Kind::Forward).then(|| self.forwards.status(id))
+    }
+
+    /// The config the engine thread is started with, if a question starts it.
+    fn engine_start(&self) -> (Vec<TunnelSpec>, u32) {
+        let config = lock(&self.config);
+        (config.tunnels.clone(), config.idle_minutes)
+    }
+
+    /// kubeconfig contexts, sorted, as the engine reads them. The first call starts the engine
+    /// thread, which asks the login shell for `KUBECONFIG` and `PATH`: it can take a moment.
+    /// Blocks: call off the main thread.
+    pub fn forward_contexts(&self) -> Result<Vec<String>> {
+        let (specs, idle) = self.engine_start();
+        Ok(self.forwards.contexts(&specs, idle)?)
+    }
+
+    /// Namespaces of a context, sorted. Network: blocks, call off the main thread.
+    pub fn forward_namespaces(&self, context: &str) -> Result<Vec<String>> {
+        let (specs, idle) = self.engine_start();
+        Ok(self.forwards.namespaces(&specs, idle, context)?)
+    }
+
+    /// What a Forward can reach in a namespace: its Services with their ports (those with pods
+    /// behind them), then its running Pods. Network: blocks, call off the main thread.
+    pub fn forward_targets(&self, context: &str, namespace: &str) -> Result<Vec<TargetChoice>> {
+        let (specs, idle) = self.engine_start();
+        Ok(self.forwards.targets(&specs, idle, context, namespace)?)
     }
 
     /// Re-reads what each in-cluster Tunnel's Deployment is doing. Returns whether anything

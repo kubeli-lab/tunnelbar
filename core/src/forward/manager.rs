@@ -306,6 +306,13 @@ impl<C: Connector> Manager<C> {
         }
     }
 
+    /// The `Cluster` of a Context, for the form's one-off listings: the connector caches it as it
+    /// does for an activation, and the listing itself runs apart from the Manager.
+    pub async fn cluster(&mut self, context: &str) -> Result<C::Cluster, Reason> {
+        let kubeconfig = self.config.kubeconfig.clone();
+        self.connector.cluster(kubeconfig.as_deref(), context).await
+    }
+
     /// Names of the kubeconfig Contexts, sorted.
     pub fn contexts(&self) -> Result<Vec<String>, Reason> {
         self.connector.contexts(self.config.kubeconfig.as_deref())
