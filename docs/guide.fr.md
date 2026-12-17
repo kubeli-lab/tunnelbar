@@ -504,6 +504,25 @@ Forward : un Forward en Erreur compte toujours comme allumé, et l'icône de la 
 rouge). Le bouton de copie donne `127.0.0.1:<port>`. La fenêtre montre aussi le cluster, le namespace et la
 cible.
 
+**Il se reconnecte tout seul.** Un Forward suit sa cible : vous n'avez pas à l'éteindre puis le rallumer quand le
+cluster change sous lui :
+
+- Quand le pod qu'il utilise est supprimé, redémarre ou cesse d'être Ready (déploiement, plantage, nœud vidé), le
+  Forward passe sur un autre pod Ready du Service. Il garde son pod tant que celui-ci reste Ready, sinon il prend
+  le plus ancien pod Ready. Les connexions déjà ouvertes vers l'ancien pod se terminent ; les nouvelles vont vers
+  le nouveau.
+- Quand aucun pod n'est Ready, il affiche *Reconnexion : aucun pod Ready* et se reconnecte dès qu'il y en a un.
+- Quand le cluster est injoignable (VPN coupé, cluster arrêté, changement de réseau), il affiche *Reconnexion*
+  avec la cause et continue d'essayer. La lecture du Service au démarrage est retentée après 1 s, puis 2 s, en
+  doublant jusqu'à 30 s.
+- Son port local reste réservé pendant la reconnexion et après une erreur : aucun autre programme de ce Mac ne le
+  prend.
+- Une erreur que l'attente ne règle pas n'est pas retentée : Service introuvable, port non exposé, Service
+  ExternalName ou sans sélecteur, accès refusé, authentification refusée. Le Forward affiche *Erreur* avec la
+  cause : corrigez, puis éteignez et rallumez le Forward.
+- Un Forward ne démarre pas tout seul à l'ouverture de TunnelBar et n'est pas mémorisé comme allumé : après avoir
+  quitté l'app, rallumez-le.
+
 Un Forward s'arrête de lui-même quand aucune connexion n'est restée ouverte pendant tout le délai d'inactivité :
 son détail compte les minutes restantes. Démarrer un Forward éteint un autre qui utilise le même port local. Dans
 les deux cas, TunnelBar laisse un message qui nomme le Forward. Quitter l'app arrête tous les Forwards.

@@ -46,7 +46,8 @@ anything.
   default; set it globally or per entry.
 - **Kubernetes.** A domain tunnel can run as a `cloudflared` Deployment in a namespace, through `kubectl`.
 - **Forwards.** A port on this Mac, on `127.0.0.1` only and for your account only, that reaches a Service or a
-  Pod of a Kubernetes cluster. Nothing is published, and neither a Cloudflare token nor `kubectl` is needed.
+  Pod of a Kubernetes cluster. It follows the Service: when a pod stops, new connections go to another Ready pod.
+  Nothing is published, and neither a Cloudflare token nor `kubectl` is needed.
 - **Import from Kubeport.** TunnelBar can import the Forwards of an existing Kubeport configuration, once at
   first launch and on demand from the settings. The Kubeport file is only read.
 - **Publish a cluster Service.** A Domain or Quick tunnel can serve a Service or a Pod of a Kubernetes cluster:
