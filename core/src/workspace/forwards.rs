@@ -5,13 +5,16 @@
 //! driven by a command channel. Its statuses come back through the `Manager`'s own watch channel;
 //! a task on the same thread copies them into `Shared`, which `Workspace` reads, and calls the
 //! `Notify` callback when what a Forward shows (active, Connected, Reconnecting, Error) changed.
-//! The engine's `Config` is built here from the saved specs and never written to a file.
+//! The engine's `Config` is built here from the saved specs and never written to a file. It holds
+//! one Forward for each saved Forward, and one hidden one, named after the tunnel, for each
+//! Quick or Managed tunnel that serves a cluster Service: the user never sees those as entries.
 //!
 //! The creation form's lists (contexts, namespaces, Services and Pods) come from the same thread:
 //! `Workspace` sends a request with a reply channel and blocks on the answer. The cluster call
 //! itself runs as a task beside the command loop, so a slow cluster never holds up a start or a
 //! stop. Asking starts the thread like a first start does.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
@@ -20,7 +23,9 @@ use tokio::sync::oneshot;
 use crate::forward::catalog::TargetChoice;
 use crate::forward::cluster::kube::KubeConnector;
 use crate::forward::cluster::{Cluster, Connector};
-use crate::forward::{self, Config, ForwardStatus, IdleTimeout, Manager, Reason, Statuses, Target};
+use crate::forward::{
+    self, Config, ForwardStatus, HeldPort, IdleTimeout, Manager, Reason, Statuses, Target,
+};
 use crate::process::Notify;
 use crate::spec::{Kind, Resource, TunnelSpec};
 
@@ -76,7 +81,8 @@ enum Discover {
 
 enum Command {
     Replace(Config),
-    Activate(String),
+    /// With the local port it will listen on, if the caller picked and holds it.
+    Activate(String, Option<HeldPort>),
     Deactivate(String),
     DeactivateAll,
     Discover(Discover),
@@ -94,6 +100,10 @@ pub(super) struct Forwards {
     shared: Arc<Mutex<Shared>>,
     /// `None` until the first Forward starts.
     commands: Mutex<Option<UnboundedSender<Command>>>,
+    /// The local port a Quick tunnel's hidden Forward listens on for its current run, by tunnel
+    /// id. It is picked at each start and saved nowhere, so every `Config` built while the tunnel
+    /// runs, whatever the reason, has to be given it again.
+    run_ports: Mutex<HashMap<String, u16>>,
     /// Tests give an idle timeout of one minute this much time, so they need not wait for it.
     #[cfg(test)]
     minute: std::time::Duration,
@@ -126,6 +136,7 @@ impl Forwards {
             notify,
             shared: Arc::default(),
             commands: Mutex::new(None),
+            run_ports: Mutex::default(),
             #[cfg(test)]
             minute: std::time::Duration::from_secs(60),
         }
@@ -164,10 +175,18 @@ impl Forwards {
 
     /// Makes a Forward Active, starting the engine thread if it is not running. Returns at once:
     /// the state follows through `status` and the `Notify` callback.
-    pub fn activate(&self, specs: &[TunnelSpec], default_idle_minutes: u32, id: &str) {
+    /// `held` is the local port the Forward listens on, when the caller picked it and holds it
+    /// until the engine thread takes it over: a Quick tunnel's, which no `Config` names.
+    pub fn activate(
+        &self,
+        specs: &[TunnelSpec],
+        default_idle_minutes: u32,
+        id: &str,
+        held: Option<HeldPort>,
+    ) {
         let _ = self
             .sender(specs, default_idle_minutes)
-            .send(Command::Activate(id.to_owned()));
+            .send(Command::Activate(id.to_owned(), held));
     }
 
     /// Asks the engine thread and waits for its answer: blocks for as long as the cluster takes.
@@ -228,9 +247,42 @@ impl Forwards {
         }
     }
 
+    /// A Quick tunnel's hidden Forward listens here until the next start sets another port.
+    pub fn set_run_port(&self, id: &str, port: u16) {
+        lock(&self.run_ports).insert(id.to_owned(), port);
+    }
+
+    /// Whether another Forward that shares `id`'s local port is switched on: switching `id` on
+    /// would turn it off, and a tunnel's hidden Forward does not take a port from anyone.
+    pub fn port_held_by_another(
+        &self,
+        specs: &[TunnelSpec],
+        default_idle_minutes: u32,
+        id: &str,
+    ) -> bool {
+        let config = self.config(specs, default_idle_minutes);
+        config
+            .rivals(id)
+            .iter()
+            .any(|rival| self.status(&rival.name).active)
+    }
+
     fn config(&self, specs: &[TunnelSpec], default_idle_minutes: u32) -> Config {
+        let ports = lock(&self.run_ports).clone();
+        let specs: Vec<TunnelSpec> = specs
+            .iter()
+            .cloned()
+            .map(|mut spec| {
+                if let (Some(origin), Some(port)) = (spec.origin.as_mut(), ports.get(&spec.id))
+                    && origin.local_port == 0
+                {
+                    origin.local_port = *port;
+                }
+                spec
+            })
+            .collect();
         #[allow(unused_mut)]
-        let mut config = engine_config(specs, default_idle_minutes);
+        let mut config = engine_config(&specs, default_idle_minutes);
         #[cfg(test)]
         for forward in &mut config.forwards {
             if let IdleTimeout::After(d) = forward.idle_timeout {
@@ -273,36 +325,80 @@ impl Drop for Forwards {
     }
 }
 
-/// The engine's `Config` for the saved Forwards. `default_idle_minutes` is the app-wide idle
-/// timeout. A spec that would not validate (a hand-edited file) is left out: it cannot start.
+/// The engine's `Config`: the saved Forwards, and the hidden Forward of each tunnel that serves
+/// a cluster Service. `default_idle_minutes` is the app-wide idle timeout. A spec that would not
+/// validate (a hand-edited file) is left out: it cannot start.
 pub(super) fn engine_config(specs: &[TunnelSpec], default_idle_minutes: u32) -> Config {
     Config {
         kubeconfig: None,
         idle_timeout_minutes: Some(default_idle_minutes),
-        forwards: specs
-            .iter()
-            .filter(|spec| spec.kind == Kind::Forward && spec.validate().is_ok())
-            .map(|spec| forward::Forward {
-                name: spec.id.clone(),
-                context: spec.k8s.context.clone(),
-                namespace: spec.k8s.namespace.clone(),
-                target: match &spec.forward.resource {
-                    Resource::Service(name) => Target::Service(name.clone()),
-                    Resource::Pod(name) => Target::Pod(name.clone()),
-                },
-                remote_port: spec.forward.remote_port,
-                local_port: spec.forward.local_port,
-                idle_timeout: spec
-                    .idle_minutes
-                    .map_or(IdleTimeout::Inherit, IdleTimeout::from_minutes),
-            })
-            .collect(),
+        forwards: specs.iter().filter_map(engine_forward).collect(),
+    }
+}
+
+fn engine_forward(spec: &TunnelSpec) -> Option<forward::Forward> {
+    if spec.validate().is_err() {
+        return None;
+    }
+    let target = |resource: &Resource| match resource {
+        Resource::Service(name) => Target::Service(name.clone()),
+        Resource::Pod(name) => Target::Pod(name.clone()),
+    };
+    match (spec.kind, &spec.origin) {
+        (Kind::Forward, _) => Some(forward::Forward {
+            name: spec.id.clone(),
+            context: spec.k8s.context.clone(),
+            namespace: spec.k8s.namespace.clone(),
+            target: target(&spec.forward.resource),
+            remote_port: spec.forward.remote_port,
+            local_port: spec.forward.local_port,
+            idle_timeout: spec
+                .idle_minutes
+                .map_or(IdleTimeout::Inherit, IdleTimeout::from_minutes),
+        }),
+        // A Quick tunnel that has not picked its port yet has nothing to listen on.
+        (_, Some(origin)) if origin.local_port != 0 => Some(forward::Forward {
+            name: spec.id.clone(),
+            context: origin.context.clone(),
+            namespace: origin.namespace.clone(),
+            target: target(&origin.resource),
+            remote_port: origin.port,
+            local_port: origin.local_port,
+            // The tunnel's own idle timeout (cloudflared's traffic) stops the pair together.
+            idle_timeout: IdleTimeout::Never,
+        }),
+        _ => None,
     }
 }
 
 /// What a Forward shows: the part of a status the user can see.
 fn shown(status: &ForwardStatus) -> (bool, &Option<forward::RealState>) {
     (status.active, &status.real)
+}
+
+/// Makes a Forward Active, and records the Forwards it displaced.
+async fn activate<C: Connector>(
+    manager: &mut Manager<C>,
+    shared: &Mutex<Shared>,
+    id: String,
+    held: Option<HeldPort>,
+) {
+    if let Some(held) = held
+        && let Err(e) = manager.adopt_port(&id, held)
+    {
+        tracing::warn!("cannot take over a Forward's local port: {e}");
+    }
+    match manager.activate(&id).await {
+        Ok(rivals) => {
+            lock(shared)
+                .displaced
+                .extend(rivals.into_iter().map(|rival| Displaced {
+                    id: rival,
+                    by: id.clone(),
+                }));
+        }
+        Err(e) => tracing::warn!("cannot activate a Forward: {e}"),
+    }
 }
 
 /// Answers a question of the form. The contexts are read from the kubeconfig at once; a listing
@@ -390,15 +486,9 @@ fn run<C: Connector>(
                 command = inbox.recv() => match command {
                     None | Some(Command::Shutdown) => break,
                     Some(Command::Replace(config)) => manager.replace_config(config).await,
-                    Some(Command::Activate(id)) => match manager.activate(&id).await {
-                        Ok(rivals) => {
-                            let mut shared = lock(&shared);
-                            shared.displaced.extend(
-                                rivals.into_iter().map(|rival| Displaced { id: rival, by: id.clone() }),
-                            );
-                        }
-                        Err(e) => tracing::warn!("cannot activate a Forward: {e}"),
-                    },
+                    Some(Command::Activate(id, held)) => {
+                        activate(&mut manager, &shared, id, held).await
+                    }
                     Some(Command::Deactivate(id)) => manager.deactivate(&id),
                     Some(Command::DeactivateAll) => manager.deactivate_all(),
                     Some(Command::Discover(question)) => discover(&mut manager, question).await,

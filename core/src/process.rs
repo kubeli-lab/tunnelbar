@@ -56,7 +56,7 @@ pub enum ProcessError {
 }
 
 /// A free port on the loopback interface (there is a short window before `cloudflared` takes it).
-fn free_port() -> Option<u16> {
+pub(crate) fn free_port() -> Option<u16> {
     std::net::TcpListener::bind("127.0.0.1:0")
         .ok()?
         .local_addr()
@@ -137,6 +137,11 @@ impl Supervisor {
 
     pub fn set_binary(&mut self, bin: PathBuf) {
         self.bin = bin;
+    }
+
+    /// There is a `cloudflared` to start: a start would not fail with `NotInstalled`.
+    pub fn installed(&self) -> bool {
+        self.bin.is_file()
     }
 
     pub fn start(&self, spec: &TunnelSpec) -> Result<(), ProcessError> {

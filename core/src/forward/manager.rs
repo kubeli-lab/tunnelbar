@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 use crate::forward::cluster::Connector;
 use crate::forward::cluster::kube::{KubeConnector, KubeEnv};
 use crate::forward::config::Config;
-use crate::forward::forward::{self, LocalPort};
+use crate::forward::forward::{self, HeldPort, LocalPort};
 use crate::forward::state::{ForwardStatus, RealState, Reason};
 
 pub type Statuses = BTreeMap<String, ForwardStatus>;
@@ -141,6 +141,15 @@ impl<C: Connector> Manager<C> {
         };
         self.running.insert(name.to_owned(), (token, task));
         Ok(rivals)
+    }
+
+    /// Gives an Inactive Forward the local port it will listen on, already held by the caller: the
+    /// next `activate` uses it instead of binding one. It is released like any other, when the
+    /// Forward becomes Inactive.
+    pub fn adopt_port(&mut self, name: &str, held: HeldPort) -> std::io::Result<()> {
+        let port = LocalPort::adopt(held)?;
+        self.ports.insert(name.to_owned(), Arc::new(port));
+        Ok(())
     }
 
     /// Makes a Forward Inactive: its connections are cut and its local port released.

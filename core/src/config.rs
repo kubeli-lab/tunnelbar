@@ -246,6 +246,49 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     }
 
+    /// Written by the code of the Forwards release, with every kind of Tunnel in it.
+    const BEFORE_ORIGIN: &str = include_str!("testdata/config-before-origin.toml");
+
+    #[test]
+    fn a_config_saved_before_cluster_origins_is_written_back_byte_for_byte() {
+        let path = temp_file("before-origin");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, BEFORE_ORIGIN).unwrap();
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.tunnels.len(), 6);
+        assert!(config.tunnels.iter().all(|t| t.origin.is_none()));
+        config.save(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), BEFORE_ORIGIN);
+    }
+
+    #[test]
+    fn a_cluster_origin_is_saved_with_its_tunnel_and_read_back() {
+        use crate::spec::{ClusterOrigin, Resource};
+        let path = temp_file("origin");
+        let mut config = Config::default();
+        config
+            .upsert(TunnelSpec {
+                id: "o".into(),
+                name: "site".into(),
+                kind: Kind::Managed,
+                hostname: "site.example.com".into(),
+                public: true,
+                origin: Some(ClusterOrigin {
+                    context: "orbstack".into(),
+                    namespace: "web".into(),
+                    resource: Resource::Service("site".into()),
+                    port: 80,
+                    local_port: 43210,
+                }),
+                ..TunnelSpec::default()
+            })
+            .unwrap();
+        config.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[tunnel.origin]"), "{text}");
+        assert_eq!(Config::load(&path).unwrap(), config);
+    }
+
     #[test]
     fn a_forward_is_saved_as_kind_forward_and_read_back() {
         use crate::spec::{ForwardTarget, K8s, Resource};

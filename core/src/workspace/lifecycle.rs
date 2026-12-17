@@ -8,7 +8,10 @@ impl Workspace {
     /// `api_token` is only used by Managed Tunnels, to fetch the token `cloudflared` runs with.
     /// That token goes to the process through its environment (or into a Secret of the cluster)
     /// and is never stored. A Forward needs none and starts at once: it is Starting until the
-    /// cluster answers, and a refusal comes as its `Failed` state, not as an error here.
+    /// cluster answers, and a refusal comes as its `Failed` state, not as an error here. A Tunnel
+    /// that serves a cluster Service starts its hidden Forward the same way and returns `Starting`:
+    /// `cloudflared` starts once the Forward is connected, and a Forward that fails stops the
+    /// Tunnel with its reason as `Failed`.
     pub fn start(&self, id: &str, api_token: Option<&str>) -> Result<()> {
         let spec = self.find(id)?;
         // A new run gets its whole idle timeout, whatever the previous one had counted.
@@ -17,8 +20,11 @@ impl Workspace {
             spec.validate()?;
             let config = lock(&self.config);
             self.forwards
-                .activate(&config.tunnels, config.idle_minutes, id);
+                .activate(&config.tunnels, config.idle_minutes, id, None);
             return Ok(());
+        }
+        if spec.is_chained() {
+            return self.start_chained(&spec, api_token);
         }
         if spec.kind != Kind::Managed {
             lock(&self.supervisor).start(&spec)?;
@@ -52,6 +58,7 @@ impl Workspace {
         match self.find(id) {
             Ok(spec) => self.stop_spec(&spec),
             Err(_) => {
+                self.stop_chain(id);
                 lock(&self.supervisor).stop(id);
                 Ok(())
             }
@@ -61,6 +68,10 @@ impl Workspace {
     pub(super) fn stop_spec(&self, spec: &TunnelSpec) -> Result<()> {
         if spec.kind == Kind::Forward {
             self.forwards.deactivate(&spec.id);
+            return Ok(());
+        }
+        if spec.is_chained() {
+            self.stop_chain(&spec.id);
             return Ok(());
         }
         if !spec.in_cluster() {
@@ -78,8 +89,12 @@ impl Workspace {
         Ok(())
     }
 
-    /// Ends every process this app started. Call before quitting.
+    /// Ends every process this app started. Call before quitting. A Tunnel that serves a cluster
+    /// Service ends `cloudflared` first, then its Forward.
     pub fn shutdown(&self) {
+        for id in self.chains.ids() {
+            self.stop_chain(&id);
+        }
         lock(&self.supervisor).stop_all();
         self.forwards.deactivate_all();
     }
@@ -102,6 +117,7 @@ impl Workspace {
 
     /// Removes the saved Tunnel from this app only. A Managed Tunnel stays in Cloudflare.
     pub fn forget(&self, id: &str) -> Result<()> {
+        self.stop_chain(id);
         lock(&self.supervisor).stop(id);
         self.forwards.deactivate(id);
         self.edit(|config| {
@@ -159,7 +175,8 @@ impl Workspace {
     }
 
     /// Cloudflare refuses to delete a Tunnel with live connections: let the process end first.
-    fn stop_and_wait(&self, id: &str) {
+    pub(super) fn stop_and_wait(&self, id: &str) {
+        self.stop_chain(id);
         lock(&self.supervisor).stop(id);
         let deadline = Instant::now() + STOP_WAIT;
         while Instant::now() < deadline

@@ -10,7 +10,7 @@ use serde::Deserialize;
 
 use crate::exec;
 use crate::k8s::Kubectl;
-use crate::spec::{TunnelSpec, valid_hostname};
+use crate::spec::{Resource, TunnelSpec, valid_hostname};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -303,8 +303,17 @@ pub fn suggest(found: &mut [Found], existing: &[TunnelSpec], base_domain: &str) 
     let domain = base_domain.trim().trim_start_matches('.').to_lowercase();
     for (f, base) in found.iter_mut().zip(base) {
         f.taken = existing.iter().any(|s| {
-            s.target.trim() == f.target
-                && (f.namespace.is_empty() || s.k8s.namespace == f.namespace)
+            let by_target = s.target.trim() == f.target
+                && (f.namespace.is_empty() || s.k8s.namespace == f.namespace);
+            // A tunnel that serves the Service through a Forward points at it too.
+            let by_origin = s.origin.as_ref().is_some_and(|o| {
+                f.source == Source::Kubernetes
+                    && o.context == f.context
+                    && o.namespace == f.namespace
+                    && o.resource == Resource::Service(f.service.clone())
+                    && o.port == f.port
+            });
+            by_target || by_origin
         });
         let base = if base.is_empty() {
             "tunnel".to_owned()
@@ -531,5 +540,34 @@ mod tests {
         assert!(found[0].taken);
         // Its name and subdomain are not offered again.
         assert_eq!(found[0].name, "multica-2");
+    }
+
+    #[test]
+    fn a_service_served_through_a_forward_is_flagged() {
+        let mut found = parse_services(SERVICES, "orbstack");
+        let chained = TunnelSpec {
+            origin: Some(crate::spec::ClusterOrigin {
+                context: "orbstack".into(),
+                namespace: "a".into(),
+                resource: Resource::Service("web".into()),
+                port: 8080,
+                local_port: 4000,
+            }),
+            ..saved("web", "web.example.com", "")
+        };
+        suggest(&mut found, &[chained], "example.com");
+        let taken: Vec<_> = found
+            .iter()
+            .map(|f| format!("{}/{}:{}", f.namespace, f.service, f.port))
+            .zip(found.iter().map(|f| f.taken))
+            .collect();
+        assert_eq!(
+            taken,
+            [
+                ("maat/maat-mcp:80".to_owned(), false),
+                ("a/web:8080".to_owned(), true),
+                ("b/web:8080".to_owned(), false),
+            ]
+        );
     }
 }

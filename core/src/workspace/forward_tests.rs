@@ -15,11 +15,11 @@ use crate::spec::{ForwardTarget, K8s, Resource};
 use crate::testkit::{Seen, fake_api, ok};
 
 /// One namespace `n` of one cluster `c`, a Workspace on a config file of its own.
-struct Lab {
-    dir: PathBuf,
-    ws: Workspace,
-    cluster: MemoryCluster,
-    notified: Arc<AtomicUsize>,
+pub(super) struct Lab {
+    pub(super) dir: PathBuf,
+    pub(super) ws: Workspace,
+    pub(super) cluster: MemoryCluster,
+    pub(super) notified: Arc<AtomicUsize>,
     api: Arc<Mutex<Vec<Seen>>>,
 }
 
@@ -34,7 +34,16 @@ fn open_in(
     cluster: &MemoryCluster,
     notified: &Arc<AtomicUsize>,
 ) -> (Workspace, Arc<Mutex<Vec<Seen>>>) {
-    let (client, api) = fake_api(|_, _| ok("[]"));
+    open_with_api(dir, cluster, notified, |_, _| ok("[]"))
+}
+
+fn open_with_api(
+    dir: &std::path::Path,
+    cluster: &MemoryCluster,
+    notified: &Arc<AtomicUsize>,
+    reply: impl Fn(&str, &str) -> (u16, String) + Send + 'static,
+) -> (Workspace, Arc<Mutex<Vec<Seen>>>) {
+    let (client, api) = fake_api(reply);
     let env = Env {
         config_path: dir.join("app/config.toml"),
         home: dir.join("home"),
@@ -55,7 +64,7 @@ fn open_in(
     (ws, api)
 }
 
-fn scratch() -> PathBuf {
+pub(super) fn scratch() -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("tunnelbar-fw-{}-{n}", std::process::id()));
@@ -65,13 +74,22 @@ fn scratch() -> PathBuf {
 }
 
 impl Lab {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::on(scratch(), MemoryCluster::new())
     }
 
-    fn on(dir: PathBuf, cluster: MemoryCluster) -> Self {
+    pub(super) fn on(dir: PathBuf, cluster: MemoryCluster) -> Self {
+        Self::on_api(dir, cluster, |_, _| ok("[]"))
+    }
+
+    /// With a fake Cloudflare that answers as `reply` says.
+    pub(super) fn on_api(
+        dir: PathBuf,
+        cluster: MemoryCluster,
+        reply: impl Fn(&str, &str) -> (u16, String) + Send + 'static,
+    ) -> Self {
         let notified = Arc::new(AtomicUsize::new(0));
-        let (ws, api) = open_in(&dir, &cluster, &notified);
+        let (ws, api) = open_with_api(&dir, &cluster, &notified, reply);
         Self {
             dir,
             ws,
@@ -88,11 +106,11 @@ impl Lab {
         self.api = api;
     }
 
-    fn save(&self, spec: TunnelSpec) -> Result<Saved> {
+    pub(super) fn save(&self, spec: TunnelSpec) -> Result<Saved> {
         self.ws.save(None, spec)
     }
 
-    fn status(&self, id: &str) -> TunnelStatus {
+    pub(super) fn status(&self, id: &str) -> TunnelStatus {
         self.ws
             .tunnels()
             .into_iter()
@@ -100,12 +118,12 @@ impl Lab {
             .unwrap()
     }
 
-    fn state(&self, id: &str) -> RunState {
+    pub(super) fn state(&self, id: &str) -> RunState {
         self.status(id).state
     }
 
     /// Waits for the engine thread, which answers when it can.
-    fn wait_for(&self, what: &str, ok: impl Fn(&Lab) -> bool) {
+    pub(super) fn wait_for(&self, what: &str, ok: impl Fn(&Lab) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while !ok(self) {
             assert!(Instant::now() < deadline, "{what}: {:?}", self.ws.tunnels());
@@ -113,17 +131,17 @@ impl Lab {
         }
     }
 
-    fn wait_state(&self, id: &str, what: &str, ok: impl Fn(&RunState) -> bool) {
+    pub(super) fn wait_state(&self, id: &str, what: &str, ok: impl Fn(&RunState) -> bool) {
         self.wait_for(what, |lab| ok(&lab.state(id)));
     }
 
-    fn running(&self, id: &str) {
+    pub(super) fn running(&self, id: &str) {
         self.wait_state(id, "running", |s| *s == RunState::Running);
     }
 }
 
 /// A Forward of Service `web` in namespace `n`, listening on this test's port number `n`.
-fn forward(id: &str, local: u16) -> TunnelSpec {
+pub(super) fn forward(id: &str, local: u16) -> TunnelSpec {
     TunnelSpec {
         id: id.into(),
         name: format!("forward {id}"),
@@ -141,13 +159,13 @@ fn forward(id: &str, local: u16) -> TunnelSpec {
     }
 }
 
-fn web(lab: &Lab) {
+pub(super) fn web(lab: &Lab) {
     lab.cluster.set_service("n", service("web", "web"));
     lab.cluster.apply_pod("n", pod("web-1", "web", 100, true));
 }
 
 /// Connects to the local port and reads the name of the pod that served it.
-fn served_by(port: u16) -> std::io::Result<String> {
+pub(super) fn served_by(port: u16) -> std::io::Result<String> {
     let stream = TcpStream::connect(("127.0.0.1", port))?;
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut line = String::new();

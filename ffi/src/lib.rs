@@ -1,8 +1,8 @@
 //! UniFFI bridge between `tunnelbar-core` and the SwiftUI app.
 //!
-//! Swift sees saved Tunnels with their live state (a Forward has its typed state besides), the
-//! lists the creation form of a Forward reads from the cluster, and the Cloudflare account's
-//! Tunnels. This crate only translates: records for Swift, errors for the UI, a listener for process threads.
+//! Swift sees saved Tunnels with their live state (a Forward, and a Tunnel that serves a cluster
+//! Service, have the typed state of their Forward besides), the lists the creation form of a
+//! Forward reads from the cluster, and the Cloudflare account's Tunnels. This crate only translates: records for Swift, errors for the UI, a listener for process threads.
 //! What the app does lives in `tunnelbar_core::Workspace`. The core has no async runtime: process
 //! threads call `TunnelListener::changed` when a state changes; calls that reach the network or
 //! run `kubectl` block, so Swift runs them off the main thread. The Cloudflare API token is
@@ -21,8 +21,9 @@ use tunnelbar_core::workspace::{
     self, DiscoveryError, GlobalState, Listing, RunState as CoreRunState,
 };
 use tunnelbar_core::{
-    ApiError, ConfigError, Env, ForwardTarget, Health, InstallError, K8s, Kind, KubeError, Problem,
-    ProcessError, Remote, Resource, SpecError, TunnelSpec, Workspace, discover, idle,
+    ApiError, ClusterOrigin, ConfigError, Env, ForwardTarget, Health, InstallError, K8s, Kind,
+    KubeError, Problem, ProcessError, Remote, Resource, SpecError, TunnelSpec, Workspace, discover,
+    idle,
 };
 
 uniffi::setup_scaffolding!();
@@ -67,6 +68,56 @@ pub enum ResourceKindView {
     Pod,
 }
 
+/// What a Quick or Managed tunnel serves when it is not a URL: a Service or a Pod of a cluster,
+/// reached through a Forward of this app that the tunnel starts and stops with itself.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ClusterOriginView {
+    /// kubeconfig context; it cannot be empty.
+    pub context: String,
+    pub namespace: String,
+    pub resource_kind: ResourceKindView,
+    pub resource_name: String,
+    /// The Service's port (or the Pod's).
+    pub port: u16,
+    /// Where the hidden Forward listens, and `cloudflared` is pointed, on `127.0.0.1`.
+    /// Managed: chosen by the core when the tunnel is saved, and kept: leave 0 to let it pick, and
+    /// send back what `save` returned when editing. Quick: always 0 as saved; while the tunnel
+    /// runs, `TunnelView::spec` shows the port of this run.
+    pub local_port: u16,
+}
+
+impl From<ClusterOrigin> for ClusterOriginView {
+    fn from(origin: ClusterOrigin) -> Self {
+        let (resource_kind, resource_name) = match origin.resource {
+            Resource::Service(name) => (ResourceKindView::Service, name),
+            Resource::Pod(name) => (ResourceKindView::Pod, name),
+        };
+        Self {
+            context: origin.context,
+            namespace: origin.namespace,
+            resource_kind,
+            resource_name,
+            port: origin.port,
+            local_port: origin.local_port,
+        }
+    }
+}
+
+impl From<ClusterOriginView> for ClusterOrigin {
+    fn from(view: ClusterOriginView) -> Self {
+        Self {
+            context: view.context,
+            namespace: view.namespace,
+            resource: match view.resource_kind {
+                ResourceKindView::Service => Resource::Service(view.resource_name),
+                ResourceKindView::Pod => Resource::Pod(view.resource_name),
+            },
+            port: view.port,
+            local_port: view.local_port,
+        }
+    }
+}
+
 /// What the form edits and the panel lists.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SpecView {
@@ -96,6 +147,11 @@ pub struct SpecView {
     /// Forward: the Service's port (or the Pod's) and the port listened on at `127.0.0.1`.
     pub forward_remote_port: u16,
     pub forward_local_port: u16,
+    /// Quick and Managed: serve a Service or a Pod of a cluster instead of the `target` URL. A
+    /// hidden Forward is started first and `cloudflared` is pointed at it. `target` is then empty,
+    /// and the tunnel does not run in the cluster (`k8s_*` empty).
+    #[uniffi(default = None)]
+    pub origin: Option<ClusterOriginView>,
     /// Named created by the app: its per-tunnel config file.
     pub config_path: String,
     /// Minutes without traffic before this tunnel is stopped; `None` = the app-wide setting,
@@ -128,6 +184,7 @@ impl From<TunnelSpec> for SpecView {
             forward_resource_name,
             forward_remote_port: spec.forward.remote_port,
             forward_local_port: spec.forward.local_port,
+            origin: spec.origin.map(Into::into),
             config_path: spec.config_path,
             idle_minutes: spec.idle_minutes,
         }
@@ -163,6 +220,7 @@ impl From<SpecView> for TunnelSpec {
                 remote_port: view.forward_remote_port,
                 local_port: view.forward_local_port,
             },
+            origin: view.origin.map(Into::into),
             config_path: view.config_path,
             idle_minutes: view.idle_minutes,
         }
@@ -191,6 +249,11 @@ pub struct TunnelView {
     pub logs: Vec<String>,
     /// A Forward only: what the engine says about it, typed.
     pub forward: Option<ForwardView>,
+    /// A tunnel with a cluster origin only: the hidden Forward in front of it, typed. While it
+    /// connects the tunnel is `Starting`. When it fails the tunnel is `Failed`, and this keeps its
+    /// last state (`Error` with the typed reason, or `Reconnecting` after a timeout) though the
+    /// Forward is off. `forward` stays `None`: the Forward is not an entry.
+    pub origin_forward: Option<ForwardView>,
     /// Minutes without traffic before it is stopped (its own setting, else the app-wide one);
     /// 0 = never.
     pub idle_minutes: u32,
@@ -255,6 +318,22 @@ pub struct ForwardView {
 
 impl ForwardView {
     fn new(spec: &TunnelSpec, status: ForwardStatus) -> Self {
+        Self::at(spec.forward.local_address(), status)
+    }
+
+    /// The hidden Forward of a tunnel with a cluster origin. A Quick tunnel has no port until it
+    /// starts: no address either.
+    fn of_origin(spec: &TunnelSpec, status: ForwardStatus) -> Self {
+        let address = spec.origin.as_ref().filter(|o| o.local_port != 0);
+        Self::at(
+            address
+                .map(ClusterOrigin::local_address)
+                .unwrap_or_default(),
+            status,
+        )
+    }
+
+    fn at(local_address: String, status: ForwardStatus) -> Self {
         let state = match (status.active, status.real) {
             (false, _) => ForwardStateView::Inactive,
             (true, None) => ForwardStateView::Starting,
@@ -270,7 +349,7 @@ impl ForwardView {
                 .idle_deadline
                 .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
                 .map(|since| since.as_secs()),
-            local_address: spec.forward.local_address(),
+            local_address,
         }
     }
 }
@@ -619,12 +698,16 @@ impl From<RunState> for CoreRunState {
 impl From<workspace::TunnelStatus> for TunnelView {
     fn from(t: workspace::TunnelStatus) -> Self {
         let forward = t.forward.map(|status| ForwardView::new(&t.spec, status));
+        let origin_forward = t
+            .origin_forward
+            .map(|status| ForwardView::of_origin(&t.spec, status));
         Self {
             spec: t.spec.into(),
             state: t.state.into(),
             url: t.url,
             logs: t.logs,
             forward,
+            origin_forward,
             idle_minutes: t.idle_minutes,
         }
     }
@@ -637,8 +720,9 @@ impl From<TunnelView> for workspace::TunnelStatus {
             state: t.state.into(),
             url: t.url,
             logs: t.logs,
-            // `entries::merge` does not read it.
+            // `entries::merge` does not read them.
             forward: None,
+            origin_forward: None,
             idle_minutes: t.idle_minutes,
         }
     }
@@ -864,6 +948,8 @@ pub struct SpecFacts {
     /// A Managed Tunnel that would answer anyone, and was not made public on purpose: it will not
     /// start.
     pub unprotected: bool,
+    /// Serves a cluster Service or Pod through a hidden Forward (it has an `origin`).
+    pub chained: bool,
 }
 
 #[uniffi::export]
@@ -875,6 +961,7 @@ pub fn spec_facts(spec: SpecView) -> SpecFacts {
         in_cluster: spec.in_cluster(),
         protected: spec.protected_by_access(),
         unprotected: spec.unprotected(),
+        chained: spec.is_chained(),
     }
 }
 
@@ -882,15 +969,15 @@ pub fn spec_facts(spec: SpecView) -> SpecFacts {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum SpecProblem {
     Name,
-    /// The URL or name to expose; a Forward: the Service or Pod to reach.
+    /// The URL or name to expose; a Forward or a cluster origin: the Service or Pod to reach.
     Target,
     Hostname,
     Mails,
-    /// A Forward: no kubeconfig context chosen.
+    /// A Forward or a cluster origin: no kubeconfig context chosen.
     Context,
-    /// A Forward: no valid namespace.
+    /// A Forward or a cluster origin: no valid namespace.
     Namespace,
-    /// A Forward: a port is 0.
+    /// A Forward or a cluster origin: a port is 0. The local port of an origin is not asked for.
     Port,
 }
 
@@ -967,13 +1054,17 @@ impl Tunnelbar {
         })
     }
 
-    /// `api_token` is only used by Managed Tunnels. Network: blocks, call off the main thread.
+    /// `api_token` is only used by Managed Tunnels. Network: blocks, call off the main thread. A
+    /// tunnel with a cluster origin returns at once with the tunnel `Starting`: its Forward is
+    /// started, and `cloudflared` once the Forward is connected. A Forward that fails turns the
+    /// tunnel `Failed` (see `TunnelView::origin_forward`), and `changed` is called.
     pub fn start(&self, id: String, api_token: Option<String>) -> Result<()> {
         Ok(self.ws.start(&id, api_token.as_deref())?)
     }
 
     /// Stops a Tunnel; one in a cluster is scaled to zero (blocks on `kubectl`: off the main
-    /// thread).
+    /// thread). One with a cluster origin ends `cloudflared` first and its Forward after it, and
+    /// blocks for as long as `cloudflared` takes to end: off the main thread too.
     pub fn stop(&self, id: String) -> Result<()> {
         Ok(self.ws.stop(&id)?)
     }
@@ -1199,6 +1290,7 @@ mod tests {
             url: Some("127.0.0.1:15432".into()),
             logs: Vec::new(),
             forward,
+            origin_forward: None,
             idle_minutes: 30,
         }
     }
@@ -1439,6 +1531,158 @@ local_port = 15432
             ..quick()
         };
         assert_eq!(spec_problem(mails, true), Some(SpecProblem::Mails));
+    }
+
+    fn service_origin() -> ClusterOriginView {
+        ClusterOriginView {
+            context: "dev".into(),
+            namespace: "web".into(),
+            resource_kind: ResourceKindView::Service,
+            resource_name: "site".into(),
+            port: 80,
+            local_port: 0,
+        }
+    }
+
+    /// A Quick tunnel that serves a Service of a cluster, as the form will send it.
+    fn quick_origin() -> SpecView {
+        SpecView {
+            target: String::new(),
+            origin: Some(service_origin()),
+            ..quick()
+        }
+    }
+
+    #[test]
+    fn a_cluster_origin_goes_through_the_bridge_both_ways() {
+        for resource_kind in [ResourceKindView::Service, ResourceKindView::Pod] {
+            let view = ClusterOriginView {
+                resource_kind,
+                local_port: 4242,
+                ..service_origin()
+            };
+            let core: ClusterOrigin = view.clone().into();
+            assert_eq!(core.local_port, 4242);
+            assert_eq!(ClusterOriginView::from(core), view);
+        }
+        let spec: TunnelSpec = quick_origin().into();
+        assert_eq!(
+            spec.origin.as_ref().unwrap().resource,
+            Resource::Service("site".into())
+        );
+        assert_eq!(SpecView::from(spec), quick_origin());
+        // A spec without one stays without.
+        assert_eq!(SpecView::from(TunnelSpec::from(quick())).origin, None);
+    }
+
+    #[test]
+    fn a_tunnel_with_a_cluster_origin_is_saved_and_listed_with_its_hidden_forward() {
+        let (dir, core) = core_in("origin");
+        let saved = core.save(None, quick_origin()).unwrap();
+        assert_eq!(saved.spec.origin, Some(service_origin()));
+        let snapshot = core.snapshot();
+        let tunnel = &snapshot.tunnels[0];
+        assert_eq!(snapshot.tunnels.len(), 1, "the Forward is not an entry");
+        assert_eq!(tunnel.spec.origin, Some(service_origin()));
+        assert_eq!(tunnel.state, RunState::Idle);
+        // Not a Forward to the app, but its hidden Forward is there to read: off, no address.
+        assert_eq!(tunnel.forward, None);
+        assert_eq!(
+            tunnel.origin_forward,
+            Some(ForwardView {
+                state: ForwardStateView::Inactive,
+                idle_deadline_unix: None,
+                local_address: String::new(),
+            })
+        );
+        assert!(spec_facts(tunnel.spec.clone()).chained);
+        assert!(!spec_facts(quick()).chained);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_tunnel_with_a_url_and_a_cluster_origin_is_refused() {
+        let (dir, core) = core_in("origin-both");
+        let both = SpecView {
+            target: "http://localhost:3000".into(),
+            ..quick_origin()
+        };
+        match core.save(None, both) {
+            Err(TunnelbarError::InvalidSpec { detail }) => {
+                assert!(detail.contains("not both"), "{detail}")
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(core.snapshot().tunnels.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_cluster_origin_draft_names_what_is_missing() {
+        let with = |change: &dyn Fn(&mut ClusterOriginView)| {
+            let mut spec = quick_origin();
+            change(spec.origin.as_mut().unwrap());
+            spec_problem(spec, true)
+        };
+        assert_eq!(with(&|_| {}), None);
+        assert_eq!(
+            with(&|o| o.resource_name.clear()),
+            Some(SpecProblem::Target)
+        );
+        assert_eq!(with(&|o| o.context.clear()), Some(SpecProblem::Context));
+        assert_eq!(
+            with(&|o| o.namespace = "Not Valid".into()),
+            Some(SpecProblem::Namespace)
+        );
+        assert_eq!(with(&|o| o.port = 0), Some(SpecProblem::Port));
+    }
+
+    #[test]
+    fn the_hidden_forward_of_a_failed_tunnel_keeps_its_typed_reason_and_address() {
+        let failed = workspace::TunnelStatus {
+            spec: TunnelSpec {
+                origin: Some(ClusterOrigin {
+                    context: "dev".into(),
+                    namespace: "web".into(),
+                    resource: Resource::Service("site".into()),
+                    port: 80,
+                    local_port: 4242,
+                }),
+                ..TunnelSpec::default()
+            },
+            state: CoreRunState::Failed("Service web/site not found".into()),
+            url: None,
+            logs: Vec::new(),
+            forward: None,
+            origin_forward: Some(ForwardStatus {
+                active: true,
+                real: Some(RealState::Error(ReasonView::ServiceNotFound {
+                    namespace: "web".into(),
+                    service: "site".into(),
+                })),
+                idle_deadline: None,
+            }),
+            idle_minutes: 30,
+        };
+        let view = TunnelView::from(failed);
+        assert_eq!(view.forward, None);
+        assert_eq!(
+            view.state,
+            RunState::Failed {
+                detail: "Service web/site not found".into()
+            }
+        );
+        let hidden = view.origin_forward.unwrap();
+        assert_eq!(hidden.local_address, "127.0.0.1:4242");
+        assert_eq!(
+            hidden.state,
+            ForwardStateView::Error {
+                reason: ReasonView::ServiceNotFound {
+                    namespace: "web".into(),
+                    service: "site".into()
+                }
+            }
+        );
     }
 
     /// Adding a `Reason` to the core breaks this match, and so the build, until the app can say
