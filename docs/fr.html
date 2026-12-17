@@ -25,7 +25,7 @@ alt_lang: en
 <section class="section">
   <div class="wrap">
     <h2>Ce qu'il fait</h2>
-    <p class="lead">Une petite app native. Elle crée, protège et lance vos tunnels, puis se fait discrète.</p>
+    <p class="lead">Une petite app native. Elle crée, protège et lance vos tunnels, ouvre des ports locaux vers vos clusters, puis se fait discrète.</p>
     <div class="grid">
       <div class="card"><span class="tag">Domaine</span><h3>Votre propre adresse</h3><p>Crée le tunnel, son enregistrement DNS et une application Cloudflare Access par l'API Cloudflare.</p></div>
       <div class="card"><span class="tag">Sûr par défaut</span><h3>Protégé, sinon pas de démarrage</h3><p>Un tunnel Domaine sans rien devant lui refuse de démarrer, sauf si vous le rendez public volontairement.</p></div>
@@ -33,6 +33,9 @@ alt_lang: en
       <div class="card"><span class="tag">Rapide</span><h3>Adresses jetables</h3><p>Une adresse <code>trycloudflare.com</code> temporaire pour une démo, sans compte.</p></div>
       <div class="card"><span class="tag">Inactivité</span><h3>S'arrête quand on ne s'en sert pas</h3><p>Un tunnel sans trafic s'arrête seul. Réglez le délai pour tous les tunnels ou pour un seul.</p></div>
       <div class="card"><span class="tag">Kubernetes</span><h3>Dans un cluster</h3><p>Un tunnel Domaine peut tourner comme Deployment <code>cloudflared</code> dans un espace de noms, par <code>kubectl</code>.</p></div>
+      <div class="card"><span class="tag">Forward</span><h3>Joindre un Service du cluster</h3><p>Un port sur <code>127.0.0.1</code> de votre Mac qui mène à un Service ou à un Pod d'un cluster Kubernetes. Seul ce Mac peut l'utiliser.</p></div>
+      <div class="card"><span class="tag">Sans compte</span><h3>Aucun jeton Cloudflare</h3><p>Un Forward n'est pas publié et ne demande ni jeton, ni nom d'hôte, ni Access. Il marche sans compte Cloudflare.</p></div>
+      <div class="card"><span class="tag">Publier</span><h3>Un Service sur votre domaine</h3><p>Un tunnel Domaine ou Rapide peut servir un Service du cluster. TunnelBar ouvre le Forward, lance <code>cloudflared</code>, puis les arrête ensemble.</p></div>
     </div>
   </div>
 </section>

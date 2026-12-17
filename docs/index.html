@@ -25,7 +25,7 @@ alt_lang: fr
 <section class="section">
   <div class="wrap">
     <h2>What it does</h2>
-    <p class="lead">A small native app. It creates, protects and runs your tunnels, and gets out of the way.</p>
+    <p class="lead">A small native app. It creates, protects and runs your tunnels, opens local ports to your clusters, and gets out of the way.</p>
     <div class="grid">
       <div class="card"><span class="tag">Domain</span><h3>Your own address</h3><p>Creates the tunnel, its DNS record and a Cloudflare Access application through the Cloudflare API.</p></div>
       <div class="card"><span class="tag">Safe by default</span><h3>Protected or not started</h3><p>A domain tunnel with nothing in front of it refuses to start, unless you mark it public on purpose.</p></div>
@@ -33,6 +33,9 @@ alt_lang: fr
       <div class="card"><span class="tag">Quick</span><h3>Throwaway addresses</h3><p>A temporary <code>trycloudflare.com</code> address for a demo, no account needed.</p></div>
       <div class="card"><span class="tag">Idle</span><h3>Stops when unused</h3><p>A tunnel with no traffic stops by itself. Set the delay for all tunnels or for one.</p></div>
       <div class="card"><span class="tag">Kubernetes</span><h3>Run it in a cluster</h3><p>A domain tunnel can run as a <code>cloudflared</code> Deployment in a namespace, through <code>kubectl</code>.</p></div>
+      <div class="card"><span class="tag">Forward</span><h3>Reach a cluster Service</h3><p>A port on <code>127.0.0.1</code> of your Mac that leads to a Service or a Pod of a Kubernetes cluster. Only this Mac can use it.</p></div>
+      <div class="card"><span class="tag">No account</span><h3>No Cloudflare token</h3><p>A Forward is not published and needs no token, no hostname and no Access. It works without a Cloudflare account.</p></div>
+      <div class="card"><span class="tag">Publish</span><h3>A Service on your domain</h3><p>A Domain or Quick tunnel can serve a cluster Service. TunnelBar opens the Forward, starts <code>cloudflared</code>, and stops them together.</p></div>
     </div>
   </div>
 </section>

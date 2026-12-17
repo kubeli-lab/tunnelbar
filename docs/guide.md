@@ -66,6 +66,19 @@ else to set up.
   and needs no Cloudflare account. See [Forwards](#forwards).
 - **cloudflared.** The program that carries the traffic. TunnelBar can download it for you.
 
+### Glossary
+
+- **Tunnel.** A public address, served by Cloudflare, that leads to something of yours. Domain and Quick tunnels
+  are tunnels.
+- **Forward.** Local-only access to a Service or a Pod of a Kubernetes cluster: a port on `127.0.0.1` of this
+  Mac. Nothing is published.
+- **Target.** What a Forward or a tunnel points to. For a Forward it is the Service or the Pod. For a tunnel it
+  is the local address, such as `http://localhost:3000`, or a cluster Service.
+- **Context.** An entry of your kubeconfig that names a cluster and how to reach it. A Forward, or a tunnel that
+  serves a cluster Service, names the context it uses.
+- **Origin.** What a tunnel serves: a local address, or a Service or Pod of a cluster. The form calls it
+  **Origin**.
+
 ## Install
 
 With Homebrew (Apple silicon, macOS 14 or later):
@@ -366,6 +379,31 @@ In both cases TunnelBar leaves a message that names the Forward. Quitting the ap
 **Edit** and **Delete…** work on a stopped Forward only. Deleting a Forward removes it from TunnelBar and changes
 nothing in the cluster.
 
+### Import Forwards from Kubeport
+
+If you use Kubeport, which keeps Kubernetes port-forwards in a configuration file, TunnelBar can import its
+Forwards instead of you creating them again.
+
+- **Where it looks.** `~/Library/Application Support/Kubeport/config.toml`. When only the folder of an earlier
+  Kubeport (`k8s_forwarder`) exists, it reads the file there.
+- **Read only.** TunnelBar never changes, moves or deletes the Kubeport file.
+- **When.** Once, the first time TunnelBar starts, and each time you click **Import from Kubeport…** in the
+  **Settings**. The first start records that it ran, even when it found no file. A Forward you delete later does
+  not come back, and installing Kubeport later changes nothing until you click the button.
+- **What you get.** One stopped Forward for each entry, with its context, namespace, Service or Pod, ports and
+  idle delay. Nothing starts and nothing goes to Cloudflare. A notice says how many came in, and the button says
+  what it did.
+- **Duplicates.** An entry with the same context, namespace, target and ports as a Forward you already have is
+  skipped, so importing twice adds nothing the second time. A name already in use gets a suffix, as in
+  `db (Kubeport)`. Two Forwards that share a local port are both imported. Only one of them can run at a time.
+- **Entries that cannot be imported.** An entry TunnelBar cannot save, for example one with an empty context, is
+  listed with the reason, and the others still come in. A file that is not valid TOML stops the import with an
+  error that names the file.
+- **Idle delay.** A Forward with its own `idle_timeout` keeps it. One without follows the idle timeout of
+  TunnelBar, not the default of the Kubeport file.
+- **kubeconfig.** TunnelBar reads the kubeconfig of your login shell. When the Kubeport file names its own
+  `kubeconfig`, the notice says so: check that the contexts exist in yours.
+
 ### Publish a cluster Service
 
 A Domain or a Quick tunnel can serve a Service of a cluster, or one of its Pods, instead of a local address. In
@@ -399,6 +437,7 @@ started: start it again.
 | Tunnels and settings | `~/Library/Application Support/Tunnelbar/config.toml` (override with `TUNNELBAR_CONFIG`) |
 | API token | `~/.config/tunnelbar/token`, mode 0600 in a 0700 folder |
 | Downloaded `cloudflared` | `~/Library/Application Support/Tunnelbar/bin/cloudflared` |
+| Kubeport configuration, read by the [import](#import-forwards-from-kubeport) and never written | `~/Library/Application Support/Kubeport/config.toml` |
 
 The token is in a file because the macOS Keychain asked for the login password at every read of an app signed
 ad hoc. The cost is that any process running as your user can read the file. Do not put `~/.config` in a
@@ -422,6 +461,7 @@ token per call and never stores it, logs it or puts it in an error message.
 | Red cloud while the tunnel runs | Cloudflare reports health a few seconds late. TunnelBar reads it again 6 and 14 seconds after a start or a stop. Press ⌘R. If it stays red, read the tunnel's **Logs**. |
 | The hostname answers 404 | The tunnel only has its catch-all rule (`* → http_status:404`, which Cloudflare always adds last). The hostname rule is missing: edit the tunnel and save it. |
 | *Nothing found* under **Found on this Mac** | No Docker container publishes a port and no Kubernetes Service answers. Fill the form by hand. |
+| *The Kubeport configuration cannot be imported* | The file is not valid TOML, or cannot be read. The message names it and says where. Fix it, then click **Import from Kubeport…** in the settings. |
 | *kubectl is not installed* | TunnelBar drives the cluster through `kubectl`. Install it, then reopen the form. |
 | The Dock shows a blank icon | macOS cached an old icon after a rebuild. Run `lsregister -f` on the app and `killall Dock`. |
 | macOS asks for the password at every launch | Only the old Keychain version did. This version no longer uses the Keychain. |
