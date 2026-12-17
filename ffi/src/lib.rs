@@ -409,6 +409,10 @@ pub enum TunnelbarError {
     InvalidSpec { detail: String },
     #[error("config file: {detail}")]
     ConfigFile { detail: String },
+    /// The Kubeport configuration could not be read: the file is unreadable or not TOML. Its path
+    /// is in `detail`.
+    #[error("import: {detail}")]
+    Import { detail: String },
     #[error("cannot start: {detail}")]
     StartFailed { detail: String },
     #[error("not logged in to Cloudflare")]
@@ -669,6 +673,9 @@ impl From<workspace::Error> for TunnelbarError {
             E::Kube(e) => e.into(),
             E::Install(e) => e.into(),
             E::Discovery(e) => e.into(),
+            E::Import(e) => Self::Import {
+                detail: e.to_string(),
+            },
         }
     }
 }

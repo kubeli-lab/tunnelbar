@@ -26,6 +26,10 @@ pub struct Config {
     /// Minutes without traffic before a running Tunnel is stopped; 0 = never.
     #[serde(default = "default_idle_minutes")]
     pub idle_minutes: u32,
+    /// The first-launch import of a Kubeport configuration ran. A Forward the user deletes later
+    /// is not brought back by the next launch. Absent from the file until it is set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub imported_kubeport: bool,
     #[serde(default, rename = "tunnel")]
     pub tunnels: Vec<TunnelSpec>,
 }
@@ -36,6 +40,7 @@ impl Default for Config {
             cloudflared_path: String::new(),
             account_id: String::new(),
             idle_minutes: DEFAULT_IDLE_MINUTES,
+            imported_kubeport: false,
             tunnels: Vec::new(),
         }
     }
@@ -259,6 +264,22 @@ mod tests {
         assert!(config.tunnels.iter().all(|t| t.origin.is_none()));
         config.save(&path).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), BEFORE_ORIGIN);
+    }
+
+    #[test]
+    fn the_kubeport_import_flag_is_absent_until_set_and_survives_a_save() {
+        let path = temp_file("imported-flag");
+        let mut config = Config::default();
+        config.upsert(spec("1")).unwrap();
+        config.save(&path).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("imported"));
+        assert!(!Config::load(&path).unwrap().imported_kubeport);
+
+        config.imported_kubeport = true;
+        config.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("imported_kubeport = true"), "{text}");
+        assert_eq!(Config::load(&path).unwrap(), config);
     }
 
     #[test]

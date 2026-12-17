@@ -1,6 +1,7 @@
 "error.alreadyRunning" = "Already running.";
 "error.cloudflare" = "Cloudflare: %1$@";
 "error.configFile" = "Config file: %1$@";
+"error.import" = "The Kubeport configuration cannot be imported: %1$@";
 "error.invalidSpec" = "Invalid tunnel: %1$@";
 "error.tokenSave" = "Could not save the token.";
 "error.network" = "Network error: %1$@";

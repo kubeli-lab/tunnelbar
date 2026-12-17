@@ -19,6 +19,7 @@ func describe(_ error: Error) -> String {
     case .UnknownTunnel: return L("error.unknownTunnel")
     case .InvalidSpec(let detail): return L("error.invalidSpec", detail)
     case .ConfigFile(let detail): return L("error.configFile", detail)
+    case .Import(let detail): return L("error.import", detail)
     case .StartFailed(let detail): return L("error.startFailed", detail)
     case .NotLoggedIn: return L("error.notLoggedIn")
     case .Cli(let detail): return L("error.cli", detail)

@@ -1,6 +1,7 @@
 "error.alreadyRunning" = "Déjà démarré.";
 "error.cloudflare" = "Cloudflare : %1$@";
 "error.configFile" = "Fichier de configuration : %1$@";
+"error.import" = "La configuration de Kubeport ne peut pas être importée : %1$@";
 "error.invalidSpec" = "Tunnel invalide : %1$@";
 "error.tokenSave" = "Impossible d'enregistrer le jeton.";
 "error.network" = "Erreur réseau : %1$@";
