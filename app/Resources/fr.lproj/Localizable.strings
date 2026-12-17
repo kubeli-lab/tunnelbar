@@ -265,3 +265,14 @@
 "row.deleteConfirmForward" = "Le Forward est retiré de TunnelBar. Rien ne change dans le cluster.";
 "message.displaced" = "« %1$@ » a été arrêté : « %2$@ » utilise le même port local.";
 "row.stopFirstForward" = "Désactivez d'abord le Forward.";
+"form.origin" = "Origine";
+"form.origin.address" = "Adresse locale";
+"form.origin.service" = "Service Kubernetes";
+"form.origin.help" = "Au démarrage, le tunnel se connecte d'abord au cluster par un Forward que seul TunnelBar utilise, puis lance cloudflared. L'arrêt du tunnel arrête les deux.";
+"form.origin.noCluster" = "cloudflared tourne sur ce Mac et atteint le Service par un Forward : il ne peut pas tourner aussi dans le cluster.";
+"form.origin.localPort" = "Port sur ce Mac";
+"form.origin.changePort" = "Modifier";
+"form.origin.portAuto" = "automatique";
+"form.origin.portHelp" = "TunnelBar garde ce port pour le tunnel : son adresse dans Cloudflare y mène. Ne le changez que si un autre programme l'utilise.";
+"form.origin.portBusy" = "Le port %1$@ est déjà utilisé sur ce Mac. Choisissez-en un autre, sinon le tunnel ne démarrera pas.";
+"form.invalid.originTarget" = "Choisissez le Service ou le Pod à publier.";

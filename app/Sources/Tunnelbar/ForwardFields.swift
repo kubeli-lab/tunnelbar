@@ -23,12 +23,25 @@ struct ForwardDraft: Equatable {
         localPort = spec.forwardLocalPort == spec.forwardRemotePort ? "" : String(spec.forwardLocalPort)
     }
 
+    /// The cluster side of a tunnel's origin. Its local port is the one saved with a Managed tunnel,
+    /// empty when the core has not chosen one yet.
+    init(origin: ClusterOriginView) {
+        context = origin.context
+        namespace = origin.namespace
+        kind = origin.resourceKind
+        name = origin.resourceName
+        remotePort = origin.port == 0 ? "" : String(origin.port)
+        localPort = origin.localPort == 0 ? "" : String(origin.localPort)
+    }
+
     /// 0 when empty or not a port: the core says what is wrong.
     var remote: UInt16 { UInt16(remotePort.trimmingCharacters(in: .whitespaces)) ?? 0 }
     var local: UInt16 {
         let typed = localPort.trimmingCharacters(in: .whitespaces)
         return typed.isEmpty ? remote : UInt16(typed) ?? 0
     }
+    /// The local port of an origin: 0 when empty or not a port, and the core then picks one.
+    var stored: UInt16 { UInt16(localPort.trimmingCharacters(in: .whitespaces)) ?? 0 }
 }
 
 /// One list read from the cluster: while it is read, what it holds, or why it could not be.
@@ -50,6 +63,8 @@ struct ForwardFields: View {
     @Binding var draft: ForwardDraft
     /// Another saved Forward that listens on the local port typed, if any.
     let sharedWith: String?
+    /// A Forward asks for its local port here. The origin of a tunnel does not: the core picks it.
+    var asksLocalPort = true
 
     @State private var contexts: Reading<[String]> = .loading
     @State private var namespaces: Reading<[String]>?
@@ -72,11 +87,13 @@ struct ForwardFields: View {
             namespaceField
             targetField
             remotePortField
-            LabeledContent(L("form.forward.localPort")) {
-                TextField("", text: $draft.localPort, prompt: Text(draft.remotePort))
-                    .labelsHidden().multilineTextAlignment(.trailing).frame(width: 90)
+            if asksLocalPort {
+                LabeledContent(L("form.forward.localPort")) {
+                    TextField("", text: $draft.localPort, prompt: Text(draft.remotePort))
+                        .labelsHidden().multilineTextAlignment(.trailing).frame(width: 90)
+                }
+                portHint
             }
-            portHint
             if let failure {
                 HStack {
                     NoteLabel(text: failure, systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .red)
@@ -91,7 +108,7 @@ struct ForwardFields: View {
         .task(
             id: Step(attempt: attempt, context: draft.context, namespace: draft.namespace, ready: namespaces?.value != nil)
         ) { await loadTargets() }
-        .task(id: local) { await probePort() }
+        .probingPort(asksLocalPort ? local : 0, busy: $portBusy)
     }
 
     // MARK: Fields
@@ -298,16 +315,20 @@ struct ForwardFields: View {
             if !Task.isCancelled { targets = .failed(describe(error)) }
         }
     }
+}
 
-    /// Someone else may already listen on the port: said before the Forward fails to start.
-    private func probePort() async {
-        portBusy = false
-        guard local != 0 else { return }
-        try? await Task.sleep(for: .milliseconds(300))
-        if Task.isCancelled { return }
-        let port = local
-        let busy = await Task.detached { LocalPort.inUse(port) }.value
-        if !Task.isCancelled { portBusy = busy }
+extension View {
+    /// Keeps `busy` true while something else listens on `127.0.0.1:port`: said before a start
+    /// fails on it. A port of 0 is not probed.
+    func probingPort(_ port: UInt16, busy: Binding<Bool>) -> some View {
+        task(id: port) {
+            busy.wrappedValue = false
+            guard port != 0 else { return }
+            try? await Task.sleep(for: .milliseconds(300))
+            if Task.isCancelled { return }
+            let taken = await Task.detached { LocalPort.inUse(port) }.value
+            if !Task.isCancelled { busy.wrappedValue = taken }
+        }
     }
 }
 

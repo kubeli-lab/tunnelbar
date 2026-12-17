@@ -12,6 +12,11 @@ extension TunnelView {
         return state == .running || state == .starting
     }
 
+    /// A chained tunnel whose Forward found its local port taken.
+    var originPortTaken: Bool {
+        if case .error(.portInUse)? = originForward?.state { true } else { false }
+    }
+
     /// What the copy button puts on the clipboard: the public address, or a Forward's local one.
     var address: String? { forward?.localAddress ?? url }
 
