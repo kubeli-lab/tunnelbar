@@ -31,9 +31,10 @@ Les mots en **gras** sont les libellés affichés dans l'app. La [version anglai
 7. [Usage courant](#usage-courant)
 8. [Arrêt automatique sans trafic](#arrêt-automatique-sans-trafic)
 9. [Kubernetes](#kubernetes)
-10. [Où sont rangées les données](#où-sont-rangées-les-données)
-11. [Dépannage](#dépannage)
-12. [Compiler depuis les sources](#compiler-depuis-les-sources)
+10. [Forwards](#forwards)
+11. [Où sont rangées les données](#où-sont-rangées-les-données)
+12. [Dépannage](#dépannage)
+13. [Compiler depuis les sources](#compiler-depuis-les-sources)
 
 ## Un premier tunnel en cinq minutes
 
@@ -65,6 +66,8 @@ temporaire, sans rien d'autre à configurer.
 - **Cloudflare Access.** Avant qu'une requête n'atteigne votre service, Cloudflare demande au visiteur de se
   connecter avec un code à usage unique envoyé à un e-mail autorisé. Il faut que Zero Trust soit activé sur le
   compte. Le plan gratuit suffit.
+- **Forward.** Un port sur ce Mac qui mène à un Service ou à un Pod d'un cluster Kubernetes. Il n'est pas publié
+  et ne demande aucun compte Cloudflare. Voir [Forwards](#forwards).
 - **cloudflared.** Le programme qui transporte le trafic. TunnelBar peut le télécharger pour vous.
 
 ## Installation
@@ -271,6 +274,7 @@ Chaque ligne porte des icônes. La forme indique l'état : vous ne dépendez jam
 | Carton | `cloudflared` tourne comme pod dans un cluster Kubernetes. |
 | Nuage | Existe dans votre compte Cloudflare. Sa couleur est la santé annoncée par Cloudflare : vert *en bonne santé*, orange *dégradé*, rouge *hors ligne*, gris *jamais connecté*. |
 | Minuteur | Un tunnel Rapide : il n'existe que pendant qu'il tourne. |
+| Prise et **Local uniquement** | Un Forward : il répond sur ce Mac uniquement et ne publie rien. |
 
 Un tunnel Domaine arrêté a un nuage rouge. C'est normal : *hors ligne* veut dire qu'aucun `cloudflared` n'est
 connecté.
@@ -351,6 +355,40 @@ n'apparaît jamais sur une ligne de commande. **Arrêter** réduit le Deployment
 affiche la sortie du pod.
 
 `kubectl` doit être installé et son contexte joignable.
+
+## Forwards
+
+Un Forward ouvre sur ce Mac un port qui mène à un Service ou à un Pod d'un cluster Kubernetes, par exemple pour
+joindre une base de données depuis un outil de votre Mac. Ce n'est pas un tunnel : rien ne passe par Cloudflare
+et rien n'est publié. Le port écoute sur `127.0.0.1`, donc seul ce Mac peut l'utiliser. Un Forward ne demande ni
+jeton d'API, ni e-mails Access, ni nom d'hôte, et fonctionne sans compte Cloudflare.
+
+Pour en créer un, tapez ⌘N et choisissez **Forward**. Choisissez ensuite :
+
+- **Cluster (contexte kubeconfig)**, puis **Namespace** : les deux listes viennent de votre kubeconfig et du
+  cluster. Si vous avez plusieurs contextes, c'est à vous d'en choisir un ;
+- **Service ou Pod** : les Services d'abord, puis les Pods. Choisir un Service remplit **Port dans le cluster**,
+  et le bouton de liste à côté propose les autres ports de ce Service ;
+- **Port sur ce Mac** : facultatif. Laissé vide, il reprend le port du cluster.
+
+Le **Nom** commence par celui du Service et peut être changé. Le formulaire prévient quand un autre Forward
+enregistré, ou un autre programme de ce Mac, utilise déjà le port local. Si le cluster est injoignable, le
+formulaire dit pourquoi et les champs deviennent des champs de saisie : vous pouvez encore saisir ou modifier un
+Forward.
+
+Un Forward a un **interrupteur** dans le panneau, comme un tunnel, et les mêmes boutons **Démarrer** et
+**Arrêter** dans la fenêtre. Sa ligne dit ce qu'il fait : *Connecté à* tel pod, *Reconnexion :* suivie de la
+cause (TunnelBar réessaie tout seul), ou *Erreur :* suivie de la cause (corrigez, puis éteignez et rallumez le
+Forward). Le bouton de copie donne `127.0.0.1:<port>`. La fenêtre montre aussi le cluster, le namespace et la
+cible.
+
+Un Forward s'arrête de lui-même quand aucune connexion ne s'ouvre pendant tout le délai d'inactivité (voir
+[Arrêt automatique sans trafic](#arrêt-automatique-sans-trafic)) : son détail compte les minutes restantes.
+Démarrer un Forward éteint un autre qui utilise le même port local. Dans les deux cas, TunnelBar laisse un
+message qui nomme le Forward. Quitter l'app arrête tous les Forwards.
+
+**Modifier** et **Supprimer…** ne marchent que sur un Forward arrêté. Supprimer un Forward le retire de TunnelBar
+et ne change rien dans le cluster.
 
 ## Où sont rangées les données
 
