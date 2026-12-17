@@ -44,6 +44,8 @@ when nobody uses it any more.
 - **Kubernetes.** A domain tunnel can run as a `cloudflared` Deployment in a namespace, through `kubectl`.
 - **Forwards.** A port on this Mac, on `127.0.0.1` only, that reaches a Service or a Pod of a Kubernetes cluster.
   Nothing is published and no Cloudflare token is needed.
+- **Publish a cluster Service.** A Domain or Quick tunnel can serve a Service of a Kubernetes cluster: TunnelBar
+  starts a Forward to it, then `cloudflared`, and stops them together.
 - **Discovery.** The form lists the Docker containers, Compose services and Kubernetes Services it finds. One
   click fills the name, the subdomain and the address.
 - **`cloudflared` included on demand.** Downloaded from the official release and verified against its checksum

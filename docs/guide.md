@@ -366,6 +366,32 @@ In both cases TunnelBar leaves a message that names the Forward. Quitting the ap
 **Edit** and **Delete…** work on a stopped Forward only. Deleting a Forward removes it from TunnelBar and changes
 nothing in the cluster.
 
+### Publish a cluster Service
+
+A Domain or a Quick tunnel can serve a Service of a cluster, or one of its Pods, instead of a local address. In
+the form, set **Origin** to **Kubernetes Service**. The address field goes away and the cluster fields of a
+Forward take its place: **Cluster (kubeconfig context)**, **Namespace**, **Service or Pod** and **Port in the
+cluster**. They are read from the cluster and behave as they do for a Forward. Set **Origin** back to **Local
+address** to remove the Service from the tunnel.
+
+When you start the tunnel, TunnelBar first opens a Forward to the Service, then starts `cloudflared` on its port.
+This Forward is internal: it is not in the list, and it stops when the tunnel stops. While the tunnel starts, its
+line says **Step 1 of 2** while it connects to the cluster and **Step 2 of 2** while `cloudflared` starts. If the
+cluster cannot be reached, or the Forward fails, the tunnel stops with *Failed:* and the reason. The window
+shows the Service as *via context/namespace/Service:port*. The public address, the Access protection, the idle
+timeout, **Edit** and **Delete…** work as for any tunnel. A Forward that reconnects while the tunnel runs does
+not stop it, and the window says so.
+
+`cloudflared` runs on this Mac for such a tunnel, so a Domain tunnel cannot also run **In Kubernetes**: the form
+hides that choice once a Service is chosen.
+
+A Quick tunnel takes a free port on this Mac at each start. A Domain tunnel keeps one port, because the address
+that points to it is stored in Cloudflare. TunnelBar chooses it when the tunnel is saved and never asks for it
+when you create the tunnel. When you edit the tunnel, the form shows it with a **Change** button. If another
+program uses the port when the tunnel starts, the tunnel fails with *port … is already in use*: edit the tunnel
+and choose another port. For a Quick tunnel, the same message means that the port was taken just as the tunnel
+started: start it again.
+
 ## Where things are stored
 
 | What | Where |

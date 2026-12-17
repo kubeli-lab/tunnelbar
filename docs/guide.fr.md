@@ -390,6 +390,33 @@ message qui nomme le Forward. Quitter l'app arrête tous les Forwards.
 **Modifier** et **Supprimer…** ne marchent que sur un Forward arrêté. Supprimer un Forward le retire de TunnelBar
 et ne change rien dans le cluster.
 
+### Publier un Service du cluster
+
+Un tunnel Domaine ou Rapide peut servir un Service d'un cluster, ou l'un de ses Pods, au lieu d'une adresse
+locale. Dans le formulaire, réglez **Origine** sur **Service Kubernetes**. Le champ d'adresse disparaît et les
+champs de cluster d'un Forward prennent sa place : **Cluster (contexte kubeconfig)**, **Namespace**, **Service ou
+Pod** et **Port dans le cluster**. Ils sont lus dans le cluster et se comportent comme ceux d'un Forward. Remettez
+**Origine** sur **Adresse locale** pour retirer le Service du tunnel.
+
+Au démarrage du tunnel, TunnelBar ouvre d'abord un Forward vers le Service, puis lance `cloudflared` sur son port.
+Ce Forward est interne : il n'apparaît pas dans la liste et il s'arrête avec le tunnel. Pendant le démarrage, la
+ligne du tunnel dit **Étape 1 sur 2** pendant la connexion au cluster, puis **Étape 2 sur 2** pendant le
+lancement de `cloudflared`. Si le cluster est injoignable, ou si le Forward échoue, le tunnel s'arrête avec
+*Échec :* suivi de la cause. La fenêtre indique le Service sous la forme *via contexte/namespace/Service:port*.
+L'adresse publique, la protection Access, le délai d'inactivité, **Modifier** et **Supprimer…** fonctionnent
+comme pour tout tunnel. Un Forward qui se reconnecte pendant que le tunnel tourne ne l'arrête pas, et la fenêtre
+le signale.
+
+Pour un tel tunnel, `cloudflared` tourne sur ce Mac : un tunnel Domaine ne peut donc pas aussi tourner **Dans
+Kubernetes**, et le formulaire masque ce choix dès qu'un Service est choisi.
+
+Un tunnel Rapide prend un port libre de ce Mac à chaque démarrage. Un tunnel Domaine garde un seul port, car
+l'adresse qui y mène est enregistrée dans Cloudflare. TunnelBar le choisit à l'enregistrement du tunnel et ne le
+demande jamais à la création. Quand vous modifiez le tunnel, le formulaire l'affiche avec un bouton **Modifier**.
+Si un autre programme utilise le port au démarrage, le tunnel échoue avec *le port … est déjà utilisé* :
+modifiez le tunnel et choisissez un autre port. Pour un tunnel Rapide, le même message veut dire que le port a
+été pris au moment du démarrage : démarrez-le à nouveau.
+
 ## Où sont rangées les données
 
 | Quoi | Où |

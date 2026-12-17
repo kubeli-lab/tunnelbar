@@ -129,7 +129,8 @@ struct MainWindow: View {
         guard !q.isEmpty else { return model.entries }
         return model.entries.filter { entry in
             let spec = entry.local?.spec
-            return [entry.name, spec?.hostname ?? "", spec?.target ?? "", spec?.forwardResourceName ?? ""].contains { $0.lowercased().contains(q) }
+            return [entry.name, spec?.hostname ?? "", spec?.target ?? "", spec?.forwardResourceName ?? "", spec?.origin?.resourceName ?? ""]
+                .contains { $0.lowercased().contains(q) }
         }
     }
 
@@ -335,6 +336,16 @@ private struct TunnelDetail: View {
     @ViewBuilder private var tunnelBody: some View {
         Text(tunnel.subtitle).foregroundStyle(tunnel.subtitleColor).textSelection(.enabled)
         if spec.kind == .managed { AccessLine(spec: spec, edit: edit) }
+        if let origin = spec.origin {
+            NoteLabel(
+                text: L("detail.via", origin.context, origin.namespace, origin.resourceName, String(origin.port)),
+                systemImage: "shippingbox", tint: .secondary
+            ).textSelection(.enabled)
+            // The tunnel keeps running while the Forward reconnects: requests fail until it has.
+            if tunnel.state == .running, case .reconnecting(let reason)? = tunnel.originForward?.state {
+                NoteLabel(text: L("chain.reconnecting", reason.text), systemImage: "exclamationmark.triangle.fill", tint: .orange)
+            }
+        }
         if spec.inCluster {
             NoteLabel(
                 text: L("detail.inCluster", spec.k8sNamespace, spec.k8sContext.isEmpty ? L("form.contextCurrent") : spec.k8sContext),
