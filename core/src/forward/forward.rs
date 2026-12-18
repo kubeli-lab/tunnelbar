@@ -408,8 +408,7 @@ mod tests {
 
     #[test]
     fn a_port_is_in_use_when_either_loopback_address_is_listened_on() {
-        // Free: just picked and released.
-        let free = HeldPort::pick().expect("a free port").port();
+        let free = crate::forward::unique_port();
         assert!(!HeldPort::in_use(free));
         // 127.0.0.1.
         let v4 = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -431,6 +430,11 @@ mod tests {
         let local = LocalPort::adopt(held).unwrap();
         assert!(taken(port), "held by the engine");
         drop(local);
-        assert!(!taken(port), "released with the Forward");
+        // The kernel may hand the freed port to a test running in parallel, for a moment.
+        let released = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            !taken(port)
+        });
+        assert!(released, "released with the Forward");
     }
 }

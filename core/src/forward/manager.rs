@@ -401,14 +401,6 @@ mod runtime_tests {
     use crate::forward::cluster::memory::{MemoryCluster, MemoryConnector, pod, service};
     use crate::forward::config::{Forward, IdleTimeout, Target};
 
-    fn free_port() -> u16 {
-        std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port()
-    }
-
     fn forward(target: Target, idle: IdleTimeout) -> Forward {
         Forward {
             name: "f".into(),
@@ -416,7 +408,7 @@ mod runtime_tests {
             namespace: "n".into(),
             target,
             remote_port: 80,
-            local_port: free_port(),
+            local_port: crate::forward::unique_port(),
             idle_timeout: idle,
         }
     }
