@@ -44,9 +44,9 @@ You need a Cloudflare account with a domain on it, and a service that answers on
 3. Click **Create the token in Cloudflare…**, set the [five permissions](#create-the-api-token), paste the token
    and click **Save**. Wait for *Token valid, stored on this Mac*.
 4. Press ⌘N. Keep **Domain**, then fill **Name**, **Public hostname** (`app.example.com`), **Local service**
-   (`http://localhost:3000`) and **Allowed e-mails** (yours).
+   (`http://localhost:3000`) and **Allowed emails** (yours).
 5. Click **Create tunnel**, then **Start**.
-6. Open `https://app.example.com`. Cloudflare asks for your e-mail and sends you a one-time code. Only the
+6. Open `https://app.example.com`. Cloudflare asks for your email and sends you a one-time code. Only the
    addresses you listed get in.
 
 No account at hand? Choose **Quick** in step 4. You get a temporary `trycloudflare.com` address with nothing
@@ -58,9 +58,9 @@ else to set up.
   and a Cloudflare Access application in front of it. Use it for anything that stays online. TunnelBar refuses
   to start a Domain tunnel that has no Access protection, unless you make it public on purpose.
 - **Quick tunnel.** A throwaway `trycloudflare.com` address. No account needed. Anyone who has the address can
-  use it unless you give allowed e-mails.
+  use it unless you give allowed emails.
 - **Cloudflare Access.** Before a request reaches your service, Cloudflare asks the visitor to sign in with a
-  one-time code sent to an allowed e-mail. It needs Zero Trust enabled on the account. The free plan is enough.
+  one-time code sent to an allowed email. It needs Zero Trust enabled on the account. The free plan is enough.
 - **cloudflared.** The program that carries the traffic. TunnelBar can download it for you.
 
 ## Install
@@ -104,9 +104,11 @@ The settings hold five things, from top to bottom:
 If `cloudflared` is not found, click **Download cloudflared**, then **Download** to confirm. TunnelBar fetches
 the official release from GitHub (about 20 MB), checks it against the published checksum, runs it once with
 `--version`, then keeps it in `~/Library/Application Support/Tunnelbar/bin/`. A copy installed with Homebrew is
-used first if it exists. For a copy TunnelBar downloaded, the settings show **Update cloudflared**.
+used first if it exists. For a copy TunnelBar downloaded, the settings show **Update cloudflared**. Until
+`cloudflared` is found, the same offer also shows as a banner at the top of the window.
 
-Close the settings with **Done**, Esc or the gear button.
+Close the settings with **Done**, Esc or the gear button. **Remove** (the token) and **Log out** ask you to
+confirm first: Cloudflare does not show a token again, and TunnelBar cannot log in again for you.
 
 > **Already logged in with `cloudflared tunnel login`?** The settings then show a section **Existing cloudflared
 > login**. TunnelBar uses that certificate only while no API token is saved. The certificate can manage every
@@ -156,7 +158,7 @@ on this Cloudflare account*, open **Zero Trust** in the Cloudflare dashboard, ch
 plan, then try again. Cloudflare may ask for a payment card. It does not charge for up to 50 users. The token
 is not the problem in that case.
 
-A *seat* is one distinct e-mail that signs in through Access. You use one seat per allowed person, however many
+A *seat* is one distinct email that signs in through Access. You use one seat per allowed person, however many
 applications they open.
 
 ## Create and protect a tunnel
@@ -177,7 +179,7 @@ You can still change them. A line marked *already exposed* has a tunnel. The arr
 | **Public hostname** | `app.example.com`, on a zone of your account. No `http://`, no spaces. |
 | **Where cloudflared runs** | **On this Mac**, or **In Kubernetes** (see [Kubernetes](#kubernetes)). |
 | **Local service** | The address the tunnel points to, for example `http://localhost:3000`. |
-| **Allowed e-mails** | Who may sign in, separated by commas. `*@example.com` allows a whole domain. |
+| **Allowed emails** | Who may sign in, separated by commas. `*@example.com` allows a whole domain. |
 | **Public: no Cloudflare Access in front** | Tick it only for a service meant to be open to everyone. |
 | **Stop when idle** | Keep the default, or give this tunnel its own [idle timeout](#idle-timeout). |
 
@@ -199,18 +201,18 @@ The answer must be a `302` to `cloudflareaccess.com`, never a `200` with your se
 Choose **Quick**. It needs a **Name** and the **Local service**. Its public address is read from the output of
 `cloudflared` when it starts. You can copy or open it from the window.
 
-**Allowed e-mails** is optional here. Without e-mails, anyone with the address can reach the service.
+**Allowed emails** is optional here. Without emails, anyone with the address can reach the service.
 
 ### Change a tunnel later
 
 Stop the tunnel, then click **Edit**. The buttons are grey while it runs. For a Domain tunnel you can change
-the local service, the allowed e-mails, the public choice and the idle timeout. Its name, its hostname and
+the local service, the allowed emails, the public choice and the idle timeout. Its name, its hostname and
 where it runs are fixed: they exist in Cloudflare. To change one of them, delete the tunnel and create another.
 
 ### Protect the service itself
 
 Access only guards the public door. If the service has its own sign-in, for example its own list of allowed
-e-mails, keep both lists consistent. Otherwise you pass Access and the service then refuses you.
+emails, keep both lists consistent. Otherwise you pass Access and the service then refuses you.
 
 ## Everyday use
 
@@ -220,7 +222,7 @@ e-mails, keep both lists consistent. Otherwise you pass Access and the service t
 | --- | --- |
 | Dimmed | No tunnel runs. |
 | Solid, with a number | That many tunnels run. |
-| Solid, with a red dot | A tunnel failed. |
+| Solid, with a red dot | A tunnel failed. A number next to it still counts the tunnels that run. |
 
 ### The menu bar panel
 
@@ -257,12 +259,16 @@ Each line carries icons. The shape tells the state, so you never depend on color
 | Cloud | Exists in your Cloudflare account. Its color is the health Cloudflare reports: green *healthy*, orange *degraded*, red *down*, grey *never connected*. |
 | Timer | A Quick tunnel: it exists only while it runs. |
 
-A stopped Domain tunnel shows a red cloud. That is normal: *down* means no `cloudflared` is connected.
+The legend at the bottom of the sidebar repeats the four place icons: **On this Mac**, **In Cloudflare**,
+**In a cluster** and **Temporary**. Point at an icon, or use VoiceOver, to read its meaning.
+
+A stopped Domain tunnel shows a grey cloud: *down* only means no `cloudflared` is connected, which is normal.
+The cloud turns red when a tunnel that runs is reported *down*.
 
 Select a tunnel to see its detail:
 
 - its state and address, with buttons to **copy the address** or **open it in the browser**;
-- who gets in: *Protected by Cloudflare Access: …* with the e-mails, *Public: no Cloudflare Access in front*,
+- who gets in: *Protected by Cloudflare Access: …* with the emails, *Public: no Cloudflare Access in front*,
   or *No Access protection: this tunnel will not start* with a **Protect…** button;
 - when it will stop for lack of traffic;
 - the health and the routes that Cloudflare publishes;
@@ -275,11 +281,15 @@ stopped tunnel only.
 
 **Delete…** on a Domain tunnel asks which one you mean:
 
-- **Delete in Cloudflare** removes the DNS record, the Access application and the tunnel. This cannot be undone.
+- **Delete in Cloudflare** removes the DNS record, the Access application and the tunnel. For a tunnel in a
+  cluster, it also removes the Deployment and the Secret. This cannot be undone.
 - **Remove from the list only** forgets the tunnel on this Mac and leaves Cloudflare untouched. The tunnel then
   shows under **In Cloudflare only**.
 
-A Quick tunnel has nothing in Cloudflare, so it only offers **Remove from the list only**.
+A Quick tunnel has nothing in Cloudflare, so it only offers **Remove**. TunnelBar asks you to confirm, because
+the name, the address and the allowed emails are lost.
+
+While a Domain tunnel starts or is deleted, its line shows *Starting…* or *Deleting…* and its buttons stay grey.
 
 ### Shortcuts
 
@@ -288,7 +298,7 @@ A Quick tunnel has nothing in Cloudflare, so it only offers **Remove from the li
 | ⌘N | Add a tunnel |
 | ⌘R | Refresh from Cloudflare |
 | ⌘, | Open or close the settings |
-| Esc | Close the settings, or cancel the form |
+| Esc | Close the settings, or cancel the form (TunnelBar asks first if you typed something) |
 | ↩ | Create or save the tunnel in the form |
 
 ### Quit
@@ -353,8 +363,8 @@ token per call and never stores it, logs it or puts it in an error message.
 | *Several accounts: choose one in Settings.* | The token sees more than one account. Pick one under **Account** in the settings. |
 | *Access is not enabled on this Cloudflare account* | [Enable Zero Trust once](#enable-zero-trust-once). |
 | *Needs a Cloudflare API token (with an account chosen)* in the form | A Domain tunnel cannot be created yet. Click **Open the settings**, save a token and choose the account. |
-| *Enter at least one e-mail, or tick Public.* | The form will not create a Domain tunnel that nothing protects. Do one or the other. |
-| *No Access protection: this tunnel will not start*, or *This tunnel has nothing in front of it* | Click **Protect…** and give the allowed e-mails, or make the tunnel public on purpose. |
+| *Enter at least one email, or tick Public.* | The form will not create a Domain tunnel that nothing protects. Do one or the other. |
+| *No Access protection: this tunnel will not start*, or *This tunnel has nothing in front of it* | Click **Protect…** and give the allowed emails, or make the tunnel public on purpose. |
 | *cloudflared not found* | Open the settings and click **Download cloudflared**, or type the path of your own copy. |
 | **Edit** and **Delete…** are grey | *Stop the tunnel first.* Both work on a stopped tunnel only. |
 | *Saved. Restart the tunnel to apply it.* | The change is stored. Stop the tunnel and start it again. |

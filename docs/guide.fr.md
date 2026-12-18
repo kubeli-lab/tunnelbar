@@ -60,7 +60,7 @@ temporaire, sans rien d'autre à configurer.
   de votre choix et une application Cloudflare Access devant lui. C'est le type à utiliser pour tout ce qui
   reste en ligne. TunnelBar refuse de démarrer un tunnel Domaine sans protection Access, sauf si vous le rendez
   public volontairement.
-- **Tunnel Rapide.** Une adresse `trycloudflare.com` jetable. Aucun compte n'est nécessaire. Quiconque a
+- **Tunnel rapide.** Une adresse `trycloudflare.com` jetable. Aucun compte n'est nécessaire. Quiconque a
   l'adresse peut l'utiliser, sauf si vous donnez des e-mails autorisés.
 - **Cloudflare Access.** Avant qu'une requête n'atteigne votre service, Cloudflare demande au visiteur de se
   connecter avec un code à usage unique envoyé à un e-mail autorisé. Il faut que Zero Trust soit activé sur le
@@ -111,9 +111,12 @@ Si `cloudflared` est introuvable, cliquez sur **Télécharger cloudflared**, pui
 confirmer. TunnelBar récupère la version officielle sur GitHub (environ 20 Mo), la compare à la somme de contrôle
 publiée, la lance une fois avec `--version`, puis la garde dans `~/Library/Application Support/Tunnelbar/bin/`.
 Une copie installée avec Homebrew passe en premier si elle existe. Pour une copie téléchargée par TunnelBar, les
-réglages affichent **Mettre à jour cloudflared**.
+réglages affichent **Mettre à jour cloudflared**. Tant que `cloudflared` reste introuvable, la même offre
+apparaît aussi dans un bandeau en haut de la fenêtre.
 
-Fermez les réglages avec **Terminé**, Échap ou le bouton engrenage.
+Fermez les réglages avec **Terminé**, Échap ou le bouton engrenage. **Retirer** (le jeton) et **Se déconnecter**
+demandent d'abord une confirmation : Cloudflare ne réaffiche pas un jeton, et TunnelBar ne peut pas se reconnecter
+pour vous.
 
 > **Déjà connecté avec `cloudflared tunnel login` ?** Les réglages affichent alors une section **Connexion
 > cloudflared existante**. TunnelBar ne se sert de ce certificat que tant qu'aucun jeton d'API n'est
@@ -205,7 +208,7 @@ curl -sI https://app.exemple.fr/
 
 La réponse doit être un `302` vers `cloudflareaccess.com`, jamais un `200` avec votre service.
 
-### Remplir un tunnel Rapide
+### Remplir un tunnel rapide
 
 Choisissez **Rapide**. Il lui faut un **Nom** et le **Service local**. Son adresse publique est lue dans la
 sortie de `cloudflared` au démarrage. Vous pouvez la copier ou l'ouvrir depuis la fenêtre.
@@ -233,7 +236,7 @@ ensuite.
 | --- | --- |
 | Estompé | Aucun tunnel ne tourne. |
 | Plein, avec un nombre | Ce nombre de tunnels tourne. |
-| Plein, avec un point rouge | Un tunnel a échoué. |
+| Plein, avec un point rouge | Un tunnel a échoué. Un nombre à côté compte toujours les tunnels qui tournent. |
 
 ### Le panneau de la barre de menus
 
@@ -255,7 +258,7 @@ les noms, les noms d'hôte et les adresses.
 
 | Section | Contient |
 | --- | --- |
-| **Actifs** | Les tunnels enregistrés qui tournent ici, ou que Cloudflare voit connectés depuis ailleurs. |
+| **En cours** | Les tunnels enregistrés qui tournent ici, ou que Cloudflare voit connectés depuis ailleurs. |
 | **Arrêtés** | Les autres tunnels enregistrés. |
 | **Chez Cloudflare seulement** | Les tunnels du compte que ce Mac ne connaît pas. Ils tournent ailleurs, ou viennent d'un autre outil. Vous pouvez lire leur santé et leurs routes, pas les démarrer. |
 
@@ -270,10 +273,13 @@ Chaque ligne porte des icônes. La forme indique l'état : vous ne dépendez jam
 | Ordinateur portable | Enregistré sur ce Mac. Sa couleur suit le processus : gris arrêté, jaune démarrage, vert en cours, rouge échec. |
 | Carton | `cloudflared` tourne comme pod dans un cluster Kubernetes. |
 | Nuage | Existe dans votre compte Cloudflare. Sa couleur est la santé annoncée par Cloudflare : vert *en bonne santé*, orange *dégradé*, rouge *hors ligne*, gris *jamais connecté*. |
-| Minuteur | Un tunnel Rapide : il n'existe que pendant qu'il tourne. |
+| Minuteur | Un tunnel rapide : il n'existe que pendant qu'il tourne. |
 
-Un tunnel Domaine arrêté a un nuage rouge. C'est normal : *hors ligne* veut dire qu'aucun `cloudflared` n'est
-connecté.
+La légende en bas de la barre latérale rappelle les quatre icônes de lieu : **Sur ce Mac**, **Chez Cloudflare**,
+**Dans un cluster** et **Temporaire**. Pointez une icône, ou utilisez VoiceOver, pour lire son sens.
+
+Un tunnel Domaine arrêté a un nuage gris : *hors ligne* veut seulement dire qu'aucun `cloudflared` n'est
+connecté, ce qui est normal. Le nuage devient rouge quand un tunnel qui tourne est annoncé *hors ligne*.
 
 Sélectionnez un tunnel pour voir son détail :
 
@@ -291,12 +297,16 @@ fonctionnent que sur un tunnel arrêté.
 
 **Supprimer…** sur un tunnel Domaine demande ce que vous voulez dire :
 
-- **Supprimer chez Cloudflare** retire l'enregistrement DNS, l'application Access et le tunnel. C'est
-  irréversible.
+- **Supprimer chez Cloudflare** retire l'enregistrement DNS, l'application Access et le tunnel. Pour un tunnel
+  dans un cluster, il retire aussi le Deployment et le Secret. C'est irréversible.
 - **Retirer de la liste seulement** oublie le tunnel sur ce Mac et ne touche pas à Cloudflare. Le tunnel passe
   alors sous **Chez Cloudflare seulement**.
 
-Un tunnel Rapide n'a rien chez Cloudflare : il ne propose que **Retirer de la liste seulement**.
+Un tunnel rapide n'a rien chez Cloudflare : il ne propose que **Retirer**. TunnelBar demande une confirmation,
+car le nom, l'adresse et les e-mails autorisés sont perdus.
+
+Pendant qu'un tunnel Domaine démarre ou est supprimé, sa ligne affiche *Démarrage…* ou *Suppression…* et ses
+boutons restent grisés.
 
 ### Raccourcis
 
@@ -305,7 +315,7 @@ Un tunnel Rapide n'a rien chez Cloudflare : il ne propose que **Retirer de la li
 | ⌘N | Ajouter un tunnel |
 | ⌘R | Actualiser depuis Cloudflare |
 | ⌘, | Ouvrir ou fermer les réglages |
-| Échap | Fermer les réglages, ou annuler le formulaire |
+| Échap | Fermer les réglages, ou annuler le formulaire (TunnelBar demande d'abord si vous avez saisi quelque chose) |
 | ↩ | Créer ou enregistrer le tunnel dans le formulaire |
 
 ### Quitter
