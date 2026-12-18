@@ -1,6 +1,6 @@
 import SwiftUI
 
-private enum Pane: Equatable {
+private enum Pane: Hashable {
     case detail
     case form(String?)  // id being edited, nil = new
     case settings
@@ -48,7 +48,8 @@ struct MainWindow: View {
             // First launch: nothing configured yet, so start with the configuration.
             if !model.credentialsReady && model.tunnels.isEmpty { show(.settings) }
             apply(model.windowTarget)
-            NSApp.activate(ignoringOtherApps: true)
+            // No `NSApp.activate` here: opened at login, the window must not take the focus. The
+            // panel activates the app itself when it asks for the window.
         }
         // The panel asks for a tunnel or the settings while the window is already open.
         .onChange(of: model.windowTarget) { _, target in apply(target) }
@@ -81,6 +82,8 @@ struct MainWindow: View {
 
     /// Goes to another pane, asking first when a form would lose what was typed.
     private func request(_ next: Pane, byClicking: Bool = false) {
+        // Already there: nothing to switch, and nothing to discard.
+        guard next != pane else { return }
         if case .form = pane, formDirty {
             pendingPane = byClicking ? nil : next
             askDiscard = true
@@ -185,6 +188,11 @@ struct MainWindow: View {
             Banner(text: notice.text, isError: notice.isError, dismiss: { model.dismissNotice() })
             Divider()
         }
+        // Without cloudflared nothing can start: the way to get it is here, not only in the settings.
+        if model.coreReady && model.cloudflaredPath == nil && pane != .settings {
+            InstallPrompt(model: model).padding(8).frame(maxWidth: .infinity, alignment: .leading).background(.quaternary)
+            Divider()
+        }
     }
 
     @ViewBuilder private var right: some View {
@@ -219,6 +227,8 @@ struct MainWindow: View {
                 },
                 openSettings: { formDirty = false; show(.settings) }
             )
+            // Another tunnel, or a new one: a fresh form, not the typed state of the last one.
+            .id(pane)
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity, alignment: .leading)
         case .detail:
@@ -241,8 +251,10 @@ private struct TunnelDetail: View {
     let cloud: RemoteTunnelView?
     let edit: () -> Void
     @State private var confirmingDelete = false
+    @State private var confirmingRemove = false
 
     private var spec: SpecView { tunnel.spec }
+    private var pending: Pending? { model.pending[spec.id] }
 
     /// How long this tunnel may go without traffic: its own setting, else the global one.
     private var idleText: String {
@@ -274,15 +286,27 @@ private struct TunnelDetail: View {
         } message: {
             switch spec.kind {
             case .forward: Text(L("row.deleteConfirmForward"))
-            case .managed: Text(L("row.deleteConfirm", spec.hostname))
-            case .named, .quick: Text(L("row.deleteConfirmNamed", spec.hostname))
+            default: Text(deleteMessage)
             }
         }
+        .confirmationDialog(L("row.removeTitle", spec.name), isPresented: $confirmingRemove, titleVisibility: .visible) {
+            Button(L("row.remove"), role: .destructive) { model.forget(spec.id) }
+            Button(L("form.cancel"), role: .cancel) {}
+        } message: {
+            Text(L("row.removeConfirm"))
+        }
+    }
+
+    /// Says everything the deletion removes, so that nothing goes unannounced.
+    private var deleteMessage: String {
+        if spec.kind != .managed { return L("row.deleteConfirmNamed", spec.hostname) }
+        let base = L("row.deleteConfirm", spec.hostname)
+        return spec.inCluster ? base + " " + L("row.deleteCluster") : base
     }
 
     private var header: some View {
         HStack(spacing: 10) {
-            StateGlyph(local: tunnel, cloud: cloud).scaleEffect(1.2)
+            StateGlyph(local: tunnel, cloud: cloud, pending: pending).scaleEffect(1.2)
             Text(spec.name).font(.title2).fontWeight(.semibold).lineLimit(2).truncationMode(.middle)
                 .textSelection(.enabled)
             LocationBadges(local: tunnel, cloud: cloud).font(.body)
@@ -290,10 +314,14 @@ private struct TunnelDetail: View {
             Button {
                 tunnel.active ? model.stop(spec.id) : model.start(spec.id)
             } label: {
-                Label(tunnel.active ? L("row.stop") : L("row.start"), systemImage: tunnel.active ? "stop.fill" : "play.fill")
+                if pending == .starting {
+                    Label(L("state.starting"), systemImage: "play.fill")
+                } else {
+                    Label(tunnel.active ? L("row.stop") : L("row.start"), systemImage: tunnel.active ? "stop.fill" : "play.fill")
+                }
             }
             .buttonStyle(.borderedProminent)
-            .disabled(!tunnel.active && !model.coreReady)
+            .disabled(pending != nil || (!tunnel.active && !model.coreReady))
             .fixedSize()
         }
     }
@@ -334,7 +362,8 @@ private struct TunnelDetail: View {
     }
 
     @ViewBuilder private var tunnelBody: some View {
-        Text(tunnel.subtitle).foregroundStyle(tunnel.subtitleColor).textSelection(.enabled)
+        Text(pending?.text ?? tunnel.subtitle).foregroundStyle(pending == nil ? tunnel.subtitleColor : .secondary)
+            .textSelection(.enabled)
         if spec.kind == .managed { AccessLine(spec: spec, edit: edit) }
         if spec.kind == .quick {
             if spec.allowedMail.isEmpty {
@@ -376,11 +405,12 @@ private struct TunnelDetail: View {
             }
         }
         HStack {
-            Button(L("row.edit"), action: edit).disabled(tunnel.active || !model.coreReady)
+            Button(L("row.edit"), action: edit).disabled(tunnel.active || pending != nil || !model.coreReady)
             if spec.remoteBacked {
-                Button(L("row.deleteMenu"), role: .destructive) { confirmingDelete = true }.disabled(tunnel.active)
+                Button(L("row.deleteMenu"), role: .destructive) { confirmingDelete = true }
+                    .disabled(tunnel.active || pending != nil)
             } else {
-                Button(L("row.forget")) { model.forget(spec.id) }.disabled(tunnel.active)
+                Button(L("row.remove")) { confirmingRemove = true }.disabled(tunnel.active || pending != nil)
             }
             if tunnel.active { Text(L("row.stopFirst")).font(.subheadline).foregroundStyle(.secondary) }
         }
@@ -444,7 +474,7 @@ private struct AccessLine: View {
             NoteLabel(text: L("access.public"), systemImage: "lock.open.fill", tint: .orange)
         } else {
             HStack {
-                NoteLabel(text: L("access.missing"), systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .red)
+                NoteLabel(text: L("access.missing"), systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .primary)
                 Button(L("access.protect"), action: edit).controlSize(.small)
             }
         }

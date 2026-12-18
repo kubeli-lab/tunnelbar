@@ -68,7 +68,7 @@ TunnelBar enregistre trois types d'entrée. Vous choisissez le type à la créat
   de votre choix et une application Cloudflare Access devant lui. C'est le type à utiliser pour tout ce qui
   reste en ligne. TunnelBar refuse de démarrer un tunnel Domaine sans protection Access, sauf si vous le rendez
   public volontairement.
-- **Tunnel Rapide.** Une adresse `trycloudflare.com` jetable. Aucun compte n'est nécessaire, et aucun Cloudflare
+- **Tunnel rapide.** Une adresse `trycloudflare.com` jetable. Aucun compte n'est nécessaire, et aucun Cloudflare
   Access. Quiconque a l'adresse peut ouvrir le service, sauf si vous donnez des e-mails autorisés : chaque
   visiteur a alors besoin d'un code à usage unique envoyé à l'un d'eux. TunnelBar vous prévient, dans le
   formulaire et dans la fenêtre, tant qu'aucun e-mail n'est indiqué.
@@ -154,9 +154,12 @@ Si `cloudflared` est introuvable, cliquez sur **Télécharger cloudflared**, pui
 confirmer. TunnelBar récupère la version officielle sur GitHub (environ 20 Mo), la compare à la somme de contrôle
 publiée, la lance une fois avec `--version`, puis la garde dans `~/Library/Application Support/Tunnelbar/bin/`.
 Une copie installée avec Homebrew passe en premier si elle existe. Pour une copie téléchargée par TunnelBar, les
-réglages affichent **Mettre à jour cloudflared**.
+réglages affichent **Mettre à jour cloudflared**. Tant que `cloudflared` reste introuvable, la même offre
+apparaît aussi dans un bandeau en haut de la fenêtre.
 
-Fermez les réglages avec **Terminé**, Échap ou le bouton engrenage.
+Fermez les réglages avec **Terminé**, Échap ou le bouton engrenage. **Retirer** (le jeton) et **Se déconnecter**
+demandent d'abord une confirmation : Cloudflare ne réaffiche pas un jeton, et TunnelBar ne peut pas se reconnecter
+pour vous.
 
 > **Déjà connecté avec `cloudflared tunnel login` ?** Les réglages affichent alors une section **Connexion
 > cloudflared existante**. TunnelBar ne se sert de ce certificat que tant qu'aucun jeton d'API n'est
@@ -253,13 +256,13 @@ curl -sI https://app.exemple.fr/
 
 La réponse doit être un `302` vers `cloudflareaccess.com`, jamais un `200` avec votre service.
 
-### Remplir un tunnel Rapide
+### Remplir un tunnel rapide
 
 Choisissez **Rapide**. Il lui faut un **Nom** et le **Service local**, ou une **Origine** de type **Service
 Kubernetes**. Son adresse publique est lue dans la sortie de `cloudflared` au démarrage. Vous pouvez la copier ou
 l'ouvrir depuis la fenêtre.
 
-**E-mails autorisés** est ici facultatif, et aucun Cloudflare Access ne protège un tunnel Rapide. Voici ce que
+**E-mails autorisés** est ici facultatif, et aucun Cloudflare Access ne protège un tunnel rapide. Voici ce que
 cela implique :
 
 - **Sans e-mail**, quiconque a l'adresse peut ouvrir votre service, depuis n'importe où sur Internet. Le
@@ -275,7 +278,7 @@ cela implique :
 Arrêtez le tunnel, puis cliquez sur **Modifier**. Les boutons sont grisés tant qu'il tourne. Pour un tunnel
 Domaine, vous pouvez changer l'origine, les e-mails autorisés, le choix public et le délai d'arrêt. Son nom, son
 nom d'hôte et l'endroit où tourne `cloudflared` sont fixes : ils existent chez Cloudflare. Pour en changer un,
-supprimez le tunnel et créez-en un autre. Pour un tunnel Rapide, vous pouvez aussi changer le nom.
+supprimez le tunnel et créez-en un autre. Pour un tunnel rapide, vous pouvez aussi changer le nom.
 
 ### Protéger le service lui-même
 
@@ -291,7 +294,7 @@ ensuite.
 | --- | --- |
 | Estompé | Rien ne tourne. |
 | Plein, avec un nombre | Ce nombre de tunnels et de Forwards sont actifs, en cours ou en démarrage. |
-| Plein, avec un point rouge | Un tunnel ou un Forward a échoué. |
+| Plein, avec un point rouge | Un tunnel ou un Forward a échoué. Un nombre à côté compte toujours ceux qui tournent. |
 
 ### Le panneau de la barre de menus
 
@@ -314,7 +317,7 @@ cherche dans les noms, les noms d'hôte, les adresses et les noms des Services e
 
 | Section | Contient |
 | --- | --- |
-| **Actifs** | Les tunnels et Forwards enregistrés qui tournent ici, ou les tunnels que Cloudflare voit connectés depuis ailleurs. |
+| **En cours** | Les tunnels et Forwards enregistrés qui tournent ici, ou les tunnels que Cloudflare voit connectés depuis ailleurs. |
 | **Arrêtés** | Les autres tunnels et Forwards enregistrés. |
 | **Chez Cloudflare seulement** | Les tunnels du compte que ce Mac ne connaît pas. Ils tournent ailleurs, ou viennent d'un autre outil. Vous pouvez lire leur santé et leurs routes, pas les démarrer. |
 
@@ -329,18 +332,21 @@ Chaque ligne porte des icônes. La forme indique l'état : vous ne dépendez jam
 | Ordinateur portable | Enregistré sur ce Mac. Sa couleur suit le processus : gris arrêté, jaune démarrage, vert en cours, rouge échec. |
 | Carton | `cloudflared` tourne comme pod dans un cluster Kubernetes. |
 | Nuage | Existe dans votre compte Cloudflare. Sa couleur est la santé annoncée par Cloudflare : vert *en bonne santé*, orange *dégradé*, rouge *hors ligne*, gris *jamais connecté*. |
-| Minuteur | Un tunnel Rapide : il n'existe que pendant qu'il tourne. |
+| Minuteur | Un tunnel rapide : il n'existe que pendant qu'il tourne. |
 | Prise et **Local uniquement** | Un Forward : il répond sur ce Mac uniquement et ne publie rien. Sa couleur suit son état, comme l'ordinateur portable. |
 
-Un tunnel Domaine arrêté a un nuage rouge. C'est normal : *hors ligne* veut dire qu'aucun `cloudflared` n'est
-connecté.
+La légende en bas de la barre latérale rappelle les quatre icônes de lieu : **Sur ce Mac**, **Chez Cloudflare**,
+**Dans un cluster** et **Temporaire**. Pointez une icône, ou utilisez VoiceOver, pour lire son sens.
+
+Un tunnel Domaine arrêté a un nuage gris : *hors ligne* veut seulement dire qu'aucun `cloudflared` n'est
+connecté, ce qui est normal. Le nuage devient rouge quand un tunnel qui tourne est annoncé *hors ligne*.
 
 Sélectionnez un tunnel pour voir son détail :
 
 - son état et son adresse, avec des boutons pour **copier l'adresse** ou l'**ouvrir dans le navigateur** ;
 - qui entre. Pour un tunnel Domaine : *Protégé par Cloudflare Access : …* avec les e-mails, *Public : pas de
   Cloudflare Access devant*, ou *Aucune protection Access : ce tunnel ne démarrera pas* avec un bouton
-  **Protéger…**. Pour un tunnel Rapide : *Ouvert à toute personne qui a l'adresse : aucun e-mail n'est demandé.*
+  **Protéger…**. Pour un tunnel rapide : *Ouvert à toute personne qui a l'adresse : aucun e-mail n'est demandé.*
   ou *Les visiteurs ont besoin d'un code à usage unique envoyé à : …* ;
 - pour un tunnel qui sert un Service du cluster, *via contexte/namespace/Service:port* ;
 - quand il s'arrêtera faute de trafic ;
@@ -358,13 +364,15 @@ fonctionnent que sur un tunnel ou un Forward arrêté.
 
 **Supprimer…** sur un tunnel Domaine demande ce que vous voulez dire :
 
-- **Supprimer chez Cloudflare** retire l'enregistrement DNS, l'application Access et le tunnel. C'est
-  irréversible.
+- **Supprimer chez Cloudflare** retire l'enregistrement DNS, l'application Access et le tunnel. Pour un tunnel
+  dans un cluster, il retire aussi le Deployment et le Secret. C'est irréversible.
 - **Retirer de la liste seulement** oublie le tunnel sur ce Mac et ne touche pas à Cloudflare. Le tunnel passe
   alors sous **Chez Cloudflare seulement**.
 
-Un tunnel Rapide n'a rien chez Cloudflare : il n'a pas de **Supprimer…**, un bouton **Retirer de la liste
-seulement** prend sa place, sans question. Un Forward demande une seule fois, avec **Supprimer**, et ne change
+Un tunnel rapide n'a rien chez Cloudflare : il n'a pas de **Supprimer…**, un bouton **Retirer**
+prend sa place. Il demande une confirmation, car le nom, l'adresse et les e-mails autorisés sont perdus. Pendant
+qu'un tunnel Domaine démarre ou est supprimé, sa ligne affiche *Démarrage…* ou *Suppression…* et ses boutons
+restent grisés. Un Forward demande une seule fois, avec **Supprimer**, et ne change
 rien dans le cluster.
 
 ### Raccourcis
@@ -374,7 +382,7 @@ rien dans le cluster.
 | ⌘N | Ajouter un tunnel |
 | ⌘R | Actualiser depuis Cloudflare |
 | ⌘, | Ouvrir ou fermer les réglages |
-| Échap | Fermer les réglages, ou annuler le formulaire |
+| Échap | Fermer les réglages, ou annuler le formulaire (TunnelBar demande d'abord si vous avez saisi quelque chose) |
 | ↩ | Créer ou enregistrer le tunnel dans le formulaire |
 
 ### Quitter
@@ -467,11 +475,11 @@ l'arrête pas, et la fenêtre le signale : *Connexion au cluster perdue, reconne
 Pour un tel tunnel, `cloudflared` tourne sur ce Mac : un tunnel Domaine ne peut donc pas aussi tourner **Dans
 Kubernetes**, et le formulaire masque ce choix dès qu'un Service est choisi.
 
-Un tunnel Rapide prend un port libre de ce Mac à chaque démarrage. Un tunnel Domaine garde un seul port, car
+Un tunnel rapide prend un port libre de ce Mac à chaque démarrage. Un tunnel Domaine garde un seul port, car
 l'adresse qui y mène est enregistrée dans Cloudflare. TunnelBar le choisit à l'enregistrement du tunnel et ne le
 demande jamais à la création. Quand vous modifiez le tunnel, le formulaire l'affiche sous **Port sur ce Mac** avec
 un bouton **Modifier**. Si un autre programme utilise le port au démarrage, le tunnel échoue avec *le port … est
-déjà utilisé sur ce Mac. Modifiez le tunnel et choisissez un autre port sur ce Mac.* Pour un tunnel Rapide, le
+déjà utilisé sur ce Mac. Modifiez le tunnel et choisissez un autre port sur ce Mac.* Pour un tunnel rapide, le
 même échec dit *le port … a été pris au moment du démarrage. Démarrez le tunnel à nouveau.*
 
 ## Forwards
@@ -599,7 +607,7 @@ et ne le met dans aucun message d'erreur.
 | *Rien trouvé* sous **Détecté sur ce Mac** | Aucun conteneur Docker ne publie de port et aucun Service Kubernetes ne répond. Remplissez le formulaire à la main. |
 | *La configuration de Kubeport ne peut pas être importée* | Le fichier n'est pas du TOML valide, ou ne peut pas être lu. Le message le nomme et dit où il est. Corrigez-le, puis cliquez sur **Importer depuis Kubeport…** dans les réglages. |
 | *kubectl n'est pas installé* | Seuls un tunnel Domaine **Dans Kubernetes** et les lignes Kubernetes de **Détecté sur ce Mac** utilisent `kubectl`. Installez-le, puis rouvrez le formulaire. Les Forwards et les Services publiés n'en ont pas besoin. |
-| *Aucun e-mail n'est indiqué : toute personne qui connaît cette adresse peut ouvrir votre service…* dans le formulaire d'un tunnel Rapide | Aucun Cloudflare Access ne protège un tunnel Rapide. Ajoutez des e-mails autorisés pour exiger un code à usage unique, ou ne publiez rien de privé ainsi. L'avertissement ne vous empêche pas de créer le tunnel. |
+| *Aucun e-mail n'est indiqué : toute personne qui connaît cette adresse peut ouvrir votre service…* dans le formulaire d'un tunnel rapide | Aucun Cloudflare Access ne protège un tunnel rapide. Ajoutez des e-mails autorisés pour exiger un code à usage unique, ou ne publiez rien de privé ainsi. L'avertissement ne vous empêche pas de créer le tunnel. |
 | *Arrêté faute de trafic : …* | Le délai d'inactivité a arrêté ce tunnel ou ce Forward. Démarrez-le à nouveau. Changez le délai dans les réglages ou dans son formulaire. |
 | *« A » a été arrêté : « B » utilise le même port local.* | Deux Forwards écoutent sur le même port, et un seul peut tourner. Démarrer B a arrêté A. Donnez à l'un des deux un autre **Port sur ce Mac**. |
 | *Cluster injoignable : …*, *API injoignable : …*, *pas de connexion au cluster : …* ou *le cluster n'a pas répondu à temps : …* | Le cluster ne répond pas : VPN coupé, cluster arrêté, mauvais point d'accès ou connexion expirée. Un Forward affiche *Reconnexion :* et réessaie tout seul. Un tunnel abandonne après 20 secondes. Vérifiez que `kubectl --context <nom> get ns` fonctionne dans votre terminal, puis démarrez à nouveau. |

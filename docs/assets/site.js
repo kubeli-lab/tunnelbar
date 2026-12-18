@@ -59,7 +59,7 @@
       demoLabel: "Démo du panneau de la barre de menus",
       stopped: "Arrêté", running: "En cours", starting: "Démarrage…",
       connected: (pod) => `Connecté à ${pod}`,
-      quickTarget: (target) => `Quick Tunnel vers ${target}`,
+      quickTarget: (target) => `Tunnel rapide vers ${target}`,
       localOnly: "Local uniquement", start: "Démarrer", stop: "Arrêter",
       copyAddress: "Copier l'adresse", addressCopied: "Adresse copiée.", dismiss: "Fermer le message", refresh: "Actualiser",
       openWindow: "Ouvrir la fenêtre", settings: "Réglages", quit: "Quitter", quitStop: "Quitter et arrêter les tunnels",

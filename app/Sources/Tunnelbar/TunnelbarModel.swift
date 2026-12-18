@@ -12,8 +12,20 @@ struct TunnelEntry: Identifiable {
     let runsHere: Bool
     /// Runs here, or Cloudflare says it is connected from somewhere.
     let isLive: Bool
+    /// An action on the saved tunnel that has been asked for and has not finished.
+    let pending: Pending?
 
     var name: String { local?.spec.name ?? cloud?.name ?? "" }
+}
+
+/// A slow action on a saved tunnel, in progress: starting a Domain tunnel fetches its run token
+/// first, deleting one is a series of calls to Cloudflare. Until it ends the tunnel shows it and
+/// refuses the same action again.
+enum Pending {
+    case starting
+    case deleting
+
+    var text: String { self == .starting ? L("state.starting") : L("state.deleting") }
 }
 
 /// Where the menu bar panel sends the user in the window.
@@ -56,6 +68,8 @@ final class TunnelbarModel {
     /// Saved Tunnels first, then the account's Tunnels this app does not know.
     private(set) var entries: [TunnelEntry] = []
     private(set) var remoteState: RemoteState = .notConfigured
+    /// Saved tunnels (by id) with a start or a deletion under way.
+    private(set) var pending: [String: Pending] = [:]
     private(set) var accounts: [AccountView] = []
     private(set) var routes: [String: [RouteView]] = [:]
     private(set) var accountId = ""
@@ -107,10 +121,16 @@ final class TunnelbarModel {
 
     private func rebuildEntries() {
         entries = mergeEntries(tunnels: tunnels, clouds: remote).map { entry in
-            TunnelEntry(
-                id: entry.id, local: entry.local.map { tunnels[Int($0)] }, cloud: entry.cloud.map { remote[Int($0)] },
-                runsHere: entry.runsHere, isLive: entry.isLive)
+            let local = entry.local.map { tunnels[Int($0)] }
+            return TunnelEntry(
+                id: entry.id, local: local, cloud: entry.cloud.map { remote[Int($0)] },
+                runsHere: entry.runsHere, isLive: entry.isLive, pending: local.flatMap { pending[$0.spec.id] })
         }
+    }
+
+    private func setPending(_ id: String, _ value: Pending?) {
+        pending[id] = value
+        rebuildEntries()
     }
 
     private func setRemote(_ list: [RemoteTunnelView]) {
@@ -223,11 +243,13 @@ final class TunnelbarModel {
 
     /// A Managed Tunnel fetches its run token from Cloudflare first: network, off the main thread.
     func start(_ id: String) {
-        guard let core else { return }
+        guard let core, pending[id] == nil else { return }
         let token = TokenStore.read()
+        setPending(id, .starting)
         Task {
             do { try await Task.detached { try core.start(id: id, apiToken: token) }.value } catch { showError(describe(error)) }
             reload()
+            setPending(id, nil)
             refreshRemoteSoon()
         }
     }
@@ -356,23 +378,23 @@ final class TunnelbarModel {
     /// Deletes what the app created in Cloudflare for this Tunnel, then the Tunnel itself. On
     /// failure it stays saved, so the deletion can be retried.
     func deleteRemoteBacked(_ spec: SpecView) {
-        guard let core else { return }
+        guard let core, pending[spec.id] == nil else { return }
         let token = TokenStore.read()
+        setPending(spec.id, .deleting)
         Task {
             do {
                 let dnsRemoved = try await Task.detached { try core.deleteRemoteBacked(apiToken: token, id: spec.id) }.value
-                if dnsRemoved { show(L("notice.deleted")) } else { showSticky(L("notice.deletedKeepDns", spec.hostname)) }
+                if dnsRemoved { show(spec.kind == .managed ? L("notice.deleted") : L("notice.deletedNamed")) } else { showSticky(L("notice.deletedKeepDns", spec.hostname)) }
                 refreshRemote()
             } catch {
                 showError(describe(error))
             }
             reload()
+            setPending(spec.id, nil)
         }
     }
 
     // MARK: cloudflared login (Named tunnels)
-
-    /// Opens the browser for `cloudflared tunnel login`; returns when a domain was authorized.
 
     func logoutCli() {
         run { try $0.cliLogout() }

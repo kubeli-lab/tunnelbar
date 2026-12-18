@@ -47,13 +47,13 @@ You need a Cloudflare account with a domain on it, and a service that answers on
 3. Click **Create the token in Cloudflare…**, set the [five permissions](#create-the-api-token), paste the token
    and click **Save**. Wait for *Token valid, stored on this Mac*.
 4. Press ⌘N. Keep **Domain**, then fill **Name**, **Public hostname** (`app.example.com`), **Local service**
-   (`http://localhost:3000`) and **Allowed e-mails** (yours).
+   (`http://localhost:3000`) and **Allowed emails** (yours).
 5. Click **Create tunnel**, then **Start**.
-6. Open `https://app.example.com`. Cloudflare asks for your e-mail and sends you a one-time code. Only the
+6. Open `https://app.example.com`. Cloudflare asks for your email and sends you a one-time code. Only the
    addresses you listed get in.
 
 No account at hand? Choose **Quick** in step 4. You get a temporary `trycloudflare.com` address with nothing
-else to set up. Without allowed e-mails, anyone who has that address can open your service.
+else to set up. Without allowed emails, anyone who has that address can open your service.
 
 ## Concepts
 
@@ -63,10 +63,10 @@ TunnelBar saves three kinds of entry. You choose the kind when you create one: *
   and a Cloudflare Access application in front of it. Use it for anything that stays online. TunnelBar refuses
   to start a Domain tunnel that has no Access protection, unless you make it public on purpose.
 - **Quick tunnel.** A throwaway `trycloudflare.com` address. No account needed, and no Cloudflare Access. Anyone
-  who has the address can open the service, unless you give allowed e-mails: then each visitor needs a one-time
-  code sent to one of them. TunnelBar warns you, in the form and in the window, while no e-mail is set.
+  who has the address can open the service, unless you give allowed emails: then each visitor needs a one-time
+  code sent to one of them. TunnelBar warns you, in the form and in the window, while no email is set.
 - **Cloudflare Access.** Before a request reaches your service, Cloudflare asks the visitor to sign in with a
-  one-time code sent to an allowed e-mail. It needs Zero Trust enabled on the account. The free plan is enough.
+  one-time code sent to an allowed email. It needs Zero Trust enabled on the account. The free plan is enough.
 - **cloudflared.** The program that carries the traffic. TunnelBar can download it for you.
 
 Domain and Quick are tunnels. The third kind, the Forward, is not: see the glossary below.
@@ -138,9 +138,11 @@ The settings hold these things, from top to bottom:
 If `cloudflared` is not found, click **Download cloudflared**, then **Download** to confirm. TunnelBar fetches
 the official release from GitHub (about 20 MB), checks it against the published checksum, runs it once with
 `--version`, then keeps it in `~/Library/Application Support/Tunnelbar/bin/`. A copy installed with Homebrew is
-used first if it exists. For a copy TunnelBar downloaded, the settings show **Update cloudflared**.
+used first if it exists. For a copy TunnelBar downloaded, the settings show **Update cloudflared**. Until
+`cloudflared` is found, the same offer also shows as a banner at the top of the window.
 
-Close the settings with **Done**, Esc or the gear button.
+Close the settings with **Done**, Esc or the gear button. **Remove** (the token) and **Log out** ask you to
+confirm first: Cloudflare does not show a token again, and TunnelBar cannot log in again for you.
 
 > **Already logged in with `cloudflared tunnel login`?** The settings then show a section **Existing cloudflared
 > login**. TunnelBar uses that certificate only while no API token is saved. The certificate can manage every
@@ -190,7 +192,7 @@ on this Cloudflare account*, open **Zero Trust** in the Cloudflare dashboard, ch
 plan, then try again. Cloudflare may ask for a payment card. It does not charge for up to 50 users. The token
 is not the problem in that case.
 
-A *seat* is one distinct e-mail that signs in through Access. You use one seat per allowed person, however many
+A *seat* is one distinct email that signs in through Access. You use one seat per allowed person, however many
 applications they open.
 
 ## Create and protect a tunnel
@@ -217,7 +219,7 @@ The list is not shown for a Forward.
 | **Origin** | **Local address** (the default), or **Kubernetes Service** to serve a Service of a cluster: see [Publish a cluster Service](#publish-a-cluster-service). |
 | **Where cloudflared runs** | With a **Local address**: **On this Mac**, or **In Kubernetes** (see [Run cloudflared in a cluster](#run-cloudflared-in-a-cluster)). |
 | **Local service** | With a **Local address**: the address the tunnel points to, for example `http://localhost:3000`. |
-| **Allowed e-mails** | Who may sign in, separated by commas. `*@example.com` allows a whole domain. |
+| **Allowed emails** | Who may sign in, separated by commas. `*@example.com` allows a whole domain. |
 | **Public: no Cloudflare Access in front** | Tick it only for a service meant to be open to everyone. |
 | **Stop when idle** | Keep the default, or give this tunnel its own [idle timeout](#idle-timeout). |
 
@@ -239,27 +241,27 @@ The answer must be a `302` to `cloudflareaccess.com`, never a `200` with your se
 Choose **Quick**. It needs a **Name** and the **Local service**, or an **Origin** of **Kubernetes Service**. Its
 public address is read from the output of `cloudflared` when it starts. You can copy or open it from the window.
 
-**Allowed e-mails** is optional here, and there is no Cloudflare Access in front of a Quick tunnel. Be clear about
+**Allowed emails** is optional here, and there is no Cloudflare Access in front of a Quick tunnel. Be clear about
 what that means:
 
-- **Without e-mails**, anyone who has the address can open your service, from anywhere on the Internet. The form
-  says so in red while the field is empty: *No e-mail is set, so anyone who has this address can open your
-  service…*. The window says so in orange once the tunnel exists: *Open to anyone who has the address: no e-mail is
+- **Without emails**, anyone who has the address can open your service, from anywhere on the Internet. The form
+  says so in red while the field is empty: *No email is set, so anyone who has this address can open your
+  service…*. The window says so in orange once the tunnel exists: *Open to anyone who has the address: no email is
   required.* The warning does not block the tunnel. Publish nothing private this way.
-- **With e-mails**, each visitor first enters a one-time code sent to one of them. The window shows *Visitors need
+- **With emails**, each visitor first enters a one-time code sent to one of them. The window shows *Visitors need
   a one-time code sent to: …* in green.
 
 ### Change a tunnel later
 
 Stop the tunnel, then click **Edit**. The buttons are grey while it runs. For a Domain tunnel you can change
-the origin, the allowed e-mails, the public choice and the idle timeout. Its name, its hostname and where
+the origin, the allowed emails, the public choice and the idle timeout. Its name, its hostname and where
 `cloudflared` runs are fixed: they exist in Cloudflare. To change one of them, delete the tunnel and create
 another. For a Quick tunnel you can also change the name.
 
 ### Protect the service itself
 
 Access only guards the public door. If the service has its own sign-in, for example its own list of allowed
-e-mails, keep both lists consistent. Otherwise you pass Access and the service then refuses you.
+emails, keep both lists consistent. Otherwise you pass Access and the service then refuses you.
 
 ## Everyday use
 
@@ -269,7 +271,7 @@ e-mails, keep both lists consistent. Otherwise you pass Access and the service t
 | --- | --- |
 | Dimmed | Nothing runs. |
 | Solid, with a number | That many tunnels and Forwards are on, running or starting. |
-| Solid, with a red dot | A tunnel or a Forward failed. |
+| Solid, with a red dot | A tunnel or a Forward failed. A number next to it still counts the ones that run. |
 
 ### The menu bar panel
 
@@ -308,14 +310,18 @@ Each line carries icons. The shape tells the state, so you never depend on color
 | Timer | A Quick tunnel: it exists only while it runs. |
 | Plug and **Local only** | A Forward: it answers on this Mac only and publishes nothing. Its color follows its state, like the laptop. |
 
-A stopped Domain tunnel shows a red cloud. That is normal: *down* means no `cloudflared` is connected.
+The legend at the bottom of the sidebar repeats the four place icons: **On this Mac**, **In Cloudflare**,
+**In a cluster** and **Temporary**. Point at an icon, or use VoiceOver, to read its meaning.
+
+A stopped Domain tunnel shows a grey cloud: *down* only means no `cloudflared` is connected, which is normal.
+The cloud turns red when a tunnel that runs is reported *down*.
 
 Select a tunnel to see its detail:
 
 - its state and address, with buttons to **copy the address** or **open it in the browser**;
-- who gets in. For a Domain tunnel: *Protected by Cloudflare Access: …* with the e-mails, *Public: no Cloudflare
+- who gets in. For a Domain tunnel: *Protected by Cloudflare Access: …* with the emails, *Public: no Cloudflare
   Access in front*, or *No Access protection: this tunnel will not start* with a **Protect…** button. For a Quick
-  tunnel: *Open to anyone who has the address: no e-mail is required.* or *Visitors need a one-time code sent to: …*;
+  tunnel: *Open to anyone who has the address: no email is required.* or *Visitors need a one-time code sent to: …*;
 - for a tunnel that serves a cluster Service, *via context/namespace/Service:port*;
 - when it will stop for lack of traffic;
 - the health and the routes that Cloudflare publishes;
@@ -331,12 +337,14 @@ stopped tunnel or Forward only.
 
 **Delete…** on a Domain tunnel asks which one you mean:
 
-- **Delete in Cloudflare** removes the DNS record, the Access application and the tunnel. This cannot be undone.
+- **Delete in Cloudflare** removes the DNS record, the Access application and the tunnel. For a tunnel in a
+  cluster, it also removes the Deployment and the Secret. This cannot be undone.
 - **Remove from the list only** forgets the tunnel on this Mac and leaves Cloudflare untouched. The tunnel then
   shows under **In Cloudflare only**.
 
-A Quick tunnel has nothing in Cloudflare, so it has no **Delete…**: a button **Remove from the list only** takes
-its place, with no question asked. A Forward asks once, with **Delete**, and changes nothing in the cluster.
+A Quick tunnel has nothing in Cloudflare, so it has no **Delete…**: a button **Remove** takes
+its place. It asks you to confirm, because the name, the address and the allowed emails are lost. While a Domain
+tunnel starts or is deleted, its line shows *Starting…* or *Deleting…* and its buttons stay grey. A Forward asks once, with **Delete**, and changes nothing in the cluster.
 
 ### Shortcuts
 
@@ -345,7 +353,7 @@ its place, with no question asked. A Forward asks once, with **Delete**, and cha
 | ⌘N | Add a tunnel |
 | ⌘R | Refresh from Cloudflare |
 | ⌘, | Open or close the settings |
-| Esc | Close the settings, or cancel the form |
+| Esc | Close the settings, or cancel the form (TunnelBar asks first if you typed something) |
 | ↩ | Create or save the tunnel in the form |
 
 ### Quit
@@ -444,7 +452,7 @@ on this Mac. Edit the tunnel and choose another port on this Mac.* For a Quick t
 A Forward opens a port on this Mac that leads to a Service or a Pod of a Kubernetes cluster, for example to
 reach a database from a tool on your Mac. It is not a tunnel: nothing goes through Cloudflare and nothing is
 published. The port listens on `127.0.0.1`, and only programs run by your own account can connect to it: another
-account on the Mac is refused. A Forward needs no API token, no Access e-mails, no hostname and no `kubectl`, and
+account on the Mac is refused. A Forward needs no API token, no Access emails, no hostname and no `kubectl`, and
 it works without a Cloudflare account.
 
 To create one, press ⌘N and choose **Forward**. The form is called **New Forward**. Then choose:
@@ -542,8 +550,8 @@ token per call and never stores it, logs it or puts it in an error message.
 | *Several accounts: choose one in Settings.* | The token sees more than one account. Pick one under **Account** in the settings. |
 | *Access is not enabled on this Cloudflare account* | [Enable Zero Trust once](#enable-zero-trust-once). |
 | *Needs a Cloudflare API token (with an account chosen)* in the form | A Domain tunnel cannot be created yet. Click **Open the settings**, save a token and choose the account. |
-| *Enter at least one e-mail, or tick Public.* | The form will not create a Domain tunnel that nothing protects. Do one or the other. |
-| *No Access protection: this tunnel will not start*, or *This tunnel has nothing in front of it* | Click **Protect…** and give the allowed e-mails, or make the tunnel public on purpose. |
+| *Enter at least one email, or tick Public.* | The form will not create a Domain tunnel that nothing protects. Do one or the other. |
+| *No Access protection: this tunnel will not start*, or *This tunnel has nothing in front of it* | Click **Protect…** and give the allowed emails, or make the tunnel public on purpose. |
 | *cloudflared not found* | Open the settings and click **Download cloudflared**, or type the path of your own copy. |
 | **Edit** and **Delete…** are grey | *Stop the tunnel first.* or *Switch the Forward off first.* Both work on a stopped tunnel or Forward only. |
 | *Saved. Restart the tunnel to apply it.* | The change is stored. Stop the tunnel and start it again. |
@@ -552,7 +560,7 @@ token per call and never stores it, logs it or puts it in an error message.
 | *Nothing found* under **Found on this Mac** | No Docker container publishes a port and no Kubernetes Service answers. Fill the form by hand. |
 | *The Kubeport configuration cannot be imported* | The file is not valid TOML, or cannot be read. The message names it and says where. Fix it, then click **Import from Kubeport…** in the settings. |
 | *kubectl is not installed* | Only a Domain tunnel **In Kubernetes**, and the Kubernetes lines of **Found on this Mac**, use `kubectl`. Install it, then reopen the form. Forwards and published Services do not need it. |
-| *No e-mail is set, so anyone who has this address can open your service…* in a Quick tunnel form | A Quick tunnel has no Cloudflare Access. Add allowed e-mails to require a one-time code, or publish nothing private through it. The warning does not stop you from creating the tunnel. |
+| *No email is set, so anyone who has this address can open your service…* in a Quick tunnel form | A Quick tunnel has no Cloudflare Access. Add allowed emails to require a one-time code, or publish nothing private through it. The warning does not stop you from creating the tunnel. |
 | *Stopped for lack of traffic: …* | The idle timeout stopped that tunnel or Forward. Start it again. Change the delay in the settings or in its form. |
 | *“A” was switched off: “B” uses the same local port.* | Two Forwards listen on the same port, and only one can run. Starting B stopped A. Give one of them another **Port on this Mac**. |
 | *Cannot reach the cluster: …*, *API unreachable: …*, *no connection to the cluster: …* or *the cluster did not answer in time: …* | The cluster does not answer: VPN down, cluster stopped, wrong endpoint or an expired login. A Forward shows *Reconnecting:* and tries again by itself. A tunnel gives up after 20 seconds. Check that `kubectl --context <name> get ns` works in your terminal, then start again. |

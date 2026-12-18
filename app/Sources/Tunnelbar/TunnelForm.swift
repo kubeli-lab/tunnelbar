@@ -261,12 +261,12 @@ struct TunnelForm: View {
             TextField(L("form.accessMails"), text: $mails, prompt: Text(L("form.accessMails.prompt"))).disabled(isPublic)
             Toggle(L("form.public"), isOn: $isPublic)
             if isPublic {
-                NoteLabel(text: L("form.publicWarning"), systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .red)
+                NoteLabel(text: L("form.publicWarning"), systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .primary)
             } else {
                 Text(L("form.accessHelp")).font(.subheadline).foregroundStyle(.secondary)
             }
             if !managedReady {
-                NoteLabel(text: L("form.managedNeedsToken"), systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .red)
+                NoteLabel(text: L("form.managedNeedsToken"), systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .primary)
                 Button(L("form.openSettings"), action: openSettings)
             }
         case .quick:
@@ -290,7 +290,7 @@ struct TunnelForm: View {
             TextField(L("form.targetQuick"), text: $target, prompt: Text(L("form.targetQuick.prompt")))
             NoteLabel(text: L("form.drivenHelp"), systemImage: "exclamationmark.triangle.fill", tint: .orange)
             if !model.cli.installed {
-                NoteLabel(text: L("form.drivenNeedsCloudflared"), systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .red)
+                NoteLabel(text: L("form.drivenNeedsCloudflared"), systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .primary)
                 Button(L("form.openSettings"), action: openSettings)
             }
         case .forward:
@@ -344,15 +344,16 @@ struct TunnelForm: View {
         VStack(alignment: .leading, spacing: 6) {
             Divider()
             if let error {
-                NoteLabel(text: error, systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .red)
+                NoteLabel(text: error, systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .primary)
                     .textSelection(.enabled).padding(.horizontal, 16)
-            } else if isDirty, let problem {
+            } else if let problem {
                 NoteLabel(text: problem, systemImage: "info.circle", tint: .secondary).padding(.horizontal, 16)
             }
             HStack {
                 if busy {
                     ProgressView().controlSize(.small)
-                    Text(isForward ? L("form.saving") : L("form.creating")).font(.subheadline).foregroundStyle(.secondary)
+                    Text(editing == nil && kind == .managed ? L("form.creating") : L("form.saving")).font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button(L("form.cancel")) { isDirty ? (askDiscard = true) : done(nil) }
@@ -398,7 +399,7 @@ struct TunnelForm: View {
 
     @ViewBuilder private var clusterFields: some View {
         if !model.kubectlInstalled {
-            NoteLabel(text: L("form.kubectlMissing"), systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .red)
+            NoteLabel(text: L("form.kubectlMissing"), systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .primary)
         } else {
             Picker(L("form.context"), selection: $context) {
                 Text(L("form.contextCurrent")).tag("")
@@ -414,7 +415,7 @@ struct TunnelForm: View {
                 }
                 .disabled(lockedIdentity)
             }
-            if let clusterError { NoteLabel(text: clusterError, systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .red) }
+            if let clusterError { NoteLabel(text: clusterError, systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .primary) }
         }
     }
 
@@ -440,8 +441,8 @@ struct TunnelForm: View {
                 Text(L("detect.title")).font(.subheadline).foregroundStyle(.secondary)
                 if model.detecting { ProgressView().controlSize(.mini) }
                 Spacer()
-                Button { Task { await model.detect() } } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(.borderless).help(L("detect.refresh")).disabled(model.detecting)
+                IconButton(title: L("detect.refresh"), systemImage: "arrow.clockwise") { Task { await model.detect() } }
+                    .disabled(model.detecting)
             }
             if model.detected.isEmpty && !model.detecting {
                 Text(L("detect.none")).font(.subheadline).foregroundStyle(.secondary)
