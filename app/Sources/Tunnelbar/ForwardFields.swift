@@ -1,4 +1,3 @@
-import Darwin
 import SwiftUI
 
 /// What the Forward form edits, as typed: the ports stay text until the form is saved, and a
@@ -326,27 +325,8 @@ extension View {
             guard port != 0 else { return }
             try? await Task.sleep(for: .milliseconds(300))
             if Task.isCancelled { return }
-            let taken = await Task.detached { LocalPort.inUse(port) }.value
+            let taken = await Task.detached { localPortInUse(port: port) }.value
             if !Task.isCancelled { busy.wrappedValue = taken }
         }
-    }
-}
-
-enum LocalPort {
-    /// Whether something already listens on `127.0.0.1:port`. Binding is enough to know: nothing
-    /// is left open.
-    static func inUse(_ port: UInt16) -> Bool {
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { return false }
-        defer { close(fd) }
-        var address = sockaddr_in()
-        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = port.bigEndian
-        address.sin_addr.s_addr = inet_addr("127.0.0.1")
-        let result = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
-        }
-        return result != 0 && errno == EADDRINUSE
     }
 }
