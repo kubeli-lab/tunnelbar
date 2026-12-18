@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/kubeli-lab/tunnelbar/compare/v0.2.1...v0.2.2) (2026-12-18)
+
+
+### Bug Fixes
+
+* ship the license and the notice inside the app ([#45](https://github.com/kubeli-lab/tunnelbar/issues/45)) ([093a235](https://github.com/kubeli-lab/tunnelbar/commit/093a235fc960219b57bacde0339847fc4855a8a1))
+
 ## [0.2.1](https://github.com/kubeli-lab/tunnelbar/compare/v0.2.0...v0.2.1) (2026-12-18)
 
 
