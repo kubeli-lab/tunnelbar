@@ -2,16 +2,6 @@ import SwiftUI
 
 /// What the panel row and the window detail both show for a Tunnel.
 extension TunnelView {
-    /// Switched on. A Forward in Error still is: the engine stops retrying, and only switching it
-    /// off and on again starts it over.
-    var active: Bool {
-        if let forward {
-            if case .inactive = forward.state { return false }
-            return true
-        }
-        return state == .running || state == .starting
-    }
-
     /// A chained tunnel whose Forward found its local port taken.
     var originPortTaken: Bool {
         if case .error(.portInUse)? = originForward?.state { true } else { false }
@@ -139,7 +129,7 @@ func places(local: TunnelView?, cloud: RemoteTunnelView?) -> [Place] {
     }
     if cloud != nil || (local?.spec.remoteBacked ?? false) {
         // A stopped tunnel is "down" for Cloudflare: that is normal, not an alarm.
-        let expectedDown = cloud?.health == .down && !(local?.active ?? true)
+        let expectedDown = cloud?.health == .down && !(local?.switchedOn ?? true)
         found.append(
             Place(
                 symbol: "cloud.fill", color: expectedDown ? .gray : (cloud?.health.color ?? .gray),

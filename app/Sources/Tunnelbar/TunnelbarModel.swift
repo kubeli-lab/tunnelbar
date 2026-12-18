@@ -170,7 +170,7 @@ final class TunnelbarModel {
 
     func reload() {
         guard let core else { return }
-        let forwardsOn = Set(tunnels.filter { $0.forward != nil && $0.active }.map(\.spec.id))
+        let forwardsOn = Set(tunnels.filter { $0.forward != nil && $0.switchedOn }.map(\.spec.id))
         let snapshot = core.snapshot()
         tunnels = snapshot.tunnels
         summary = snapshot.summary
@@ -186,7 +186,7 @@ final class TunnelbarModel {
         watchIdle()
         announceDisplaced(core.takeDisplaced())
         // The idle watch may stop with the last Forward that ran, before it reported the stop.
-        if tunnels.contains(where: { forwardsOn.contains($0.spec.id) && !$0.active }) {
+        if tunnels.contains(where: { forwardsOn.contains($0.spec.id) && !$0.switchedOn }) {
             Task { await reportIdleStops() }
         }
     }

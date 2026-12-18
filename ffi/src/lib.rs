@@ -249,6 +249,9 @@ pub struct TunnelView {
     pub logs: Vec<String>,
     /// A Forward only: what the engine says about it, typed.
     pub forward: Option<ForwardView>,
+    /// The user turned it on and has not turned it off. A Forward in `Error` still is. Decides
+    /// Start or Stop, and whether Edit and Delete are open. Not the same as running.
+    pub switched_on: bool,
     /// A tunnel with a cluster origin only: the hidden Forward in front of it, typed. While it
     /// connects the tunnel is `Starting`. When it fails the tunnel is `Failed`, and this keeps its
     /// last state (`Error` with the typed reason, or `Reconnecting` after a timeout) though the
@@ -751,6 +754,7 @@ impl From<RunState> for CoreRunState {
 
 impl From<workspace::TunnelStatus> for TunnelView {
     fn from(t: workspace::TunnelStatus) -> Self {
+        let switched_on = t.switched_on();
         let forward = t.forward.map(|status| ForwardView::new(&t.spec, status));
         let origin_forward = t
             .origin_forward
@@ -761,6 +765,7 @@ impl From<workspace::TunnelStatus> for TunnelView {
             url: t.url,
             logs: t.logs,
             forward,
+            switched_on,
             origin_forward,
             idle_minutes: t.idle_minutes,
         }
@@ -1432,6 +1437,25 @@ local_port = 15432
         // Switched off, nothing displaced, and nothing asked of the cluster.
         assert!(core.take_displaced().is_empty());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_view_says_whether_an_entry_is_switched_on() {
+        let on_in_error = ForwardStatus {
+            active: true,
+            real: Some(RealState::Error(ReasonView::NoReadyPod)),
+            idle_deadline: None,
+        };
+        let view: TunnelView = status(
+            Some(on_in_error),
+            CoreRunState::Failed("no Ready pod".into()),
+        )
+        .into();
+        assert!(view.switched_on);
+        let off: TunnelView = status(Some(ForwardStatus::default()), CoreRunState::Idle).into();
+        assert!(!off.switched_on);
+        let running: TunnelView = status(None, CoreRunState::Running).into();
+        assert!(running.switched_on);
     }
 
     #[test]
