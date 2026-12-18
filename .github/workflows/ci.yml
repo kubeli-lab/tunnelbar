@@ -3,6 +3,7 @@ name: ci
 on:
   pull_request:
     # `edited` is there for the title check: the other jobs skip it.
+    # No `paths:` filter here: the `changes` job decides, so the title check always runs.
     types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
@@ -36,10 +37,46 @@ jobs:
             exit 1
           fi
 
+  # Lists the files changed by the pull request (or the push) and says which jobs they affect.
+  #   rust  the Rust core, the UniFFI bridge, Cargo files
+  #   app   the SwiftUI app, its translations, and what feeds its bindings (core, ffi, Cargo files)
+  # A change to the license, the docs or the site runs neither.
+  changes:
+    if: github.event.action != 'edited'
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      app: ${{ steps.filter.outputs.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: filter
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # No usable base (first push of a branch, rewritten history): run everything.
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "app=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files="$(git diff --name-only "$BASE...$HEAD")"
+          printf '%s\n' "$files"
+          affects() { printf '%s\n' "$files" | grep -Eq "$1" && echo true || echo false; }
+          # This workflow is in both lists, so a change to it runs the jobs it tests.
+          rust='^(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|\.cargo/|core/|ffi/|\.github/workflows/ci\.yml$)'
+          app='^(app/|scripts/(build-ffi\.sh|check-l10n\.py)$)'
+          echo "rust=$(affects "$rust")" >> "$GITHUB_OUTPUT"
+          echo "app=$(affects "$rust|$app")" >> "$GITHUB_OUTPUT"
+
   # The Rust core and the UniFFI bridge. macOS: the core runs `tar`, `shasum` and shell scripts
   # the way they are on a Mac, and its tests do too.
   rust:
-    if: github.event.action != 'edited'
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -52,7 +89,8 @@ jobs:
 
   # The SwiftUI app against the freshly generated bindings, and its translations.
   app:
-    if: github.event.action != 'edited'
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
