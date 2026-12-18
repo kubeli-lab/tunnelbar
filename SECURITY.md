@@ -34,7 +34,7 @@ tokens, and it starts programs. These are the areas where a report is most usefu
 
 ## Known limits, not vulnerabilities
 
-- The app is signed ad hoc and is not notarized: macOS asks you to allow it once.
+- The app is signed ad hoc and is not notarized: macOS asks you to allow it after each install or update (see the README).
 - A Quick tunnel without an allowed email is open to anyone who has its address. That is how
   `trycloudflare.com` tunnels work.
 - Anyone who can read your home directory can read the API token file. Use a token limited to the account

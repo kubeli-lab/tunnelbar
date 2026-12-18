@@ -101,7 +101,8 @@ brew install --cask kubeli-lab/tap/tunnelbar
 You can also download `TunnelBar-X.Y.Z.zip` from the
 [latest release](https://github.com/kubeli-lab/tunnelbar/releases/latest) and move `TunnelBar.app` to Applications.
 
-TunnelBar is signed ad hoc and not notarized by Apple. If macOS refuses to open it, run this once:
+TunnelBar is signed ad hoc and not notarized by Apple. If macOS refuses to open it, run this. Run it again after each update, because the new copy is quarantined
+again:
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/TunnelBar.app
