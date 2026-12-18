@@ -22,20 +22,66 @@ alt_lang: fr
   </div>
 </section>
 
-<section class="section">
+<section class="section" id="features">
   <div class="wrap">
     <h2>What it does</h2>
     <p class="lead">A small native app. It creates, protects and runs your tunnels, opens local ports to your clusters, and gets out of the way.</p>
-    <div class="grid">
-      <div class="card"><span class="tag">Domain</span><h3>Your own address</h3><p>Creates the tunnel, its DNS record and a Cloudflare Access application through the Cloudflare API.</p></div>
-      <div class="card"><span class="tag">Safe by default</span><h3>Protected or not started</h3><p>A domain tunnel with nothing in front of it refuses to start, unless you mark it public on purpose.</p></div>
-      <div class="card"><span class="tag">Menu bar</span><h3>On and off in a click</h3><p>Every saved tunnel and Forward has a switch in the panel. A count next to the icon shows how many run.</p></div>
-      <div class="card"><span class="tag">Quick</span><h3>Throwaway addresses</h3><p>A temporary <code>trycloudflare.com</code> address for a demo, no account needed. Without allowed e-mails, anyone who has the address can open it, and the app warns you.</p></div>
-      <div class="card"><span class="tag">Idle</span><h3>Stops when unused</h3><p>A tunnel with no traffic, or a Forward with no open connection, stops by itself. Set the delay for everything or for one.</p></div>
-      <div class="card"><span class="tag">Kubernetes</span><h3>Run it in a cluster</h3><p>A domain tunnel can run as a <code>cloudflared</code> Deployment in a namespace, through <code>kubectl</code>.</p></div>
-      <div class="card"><span class="tag">Forward</span><h3>Reach a cluster Service</h3><p>A port on <code>127.0.0.1</code> of your Mac that leads to a Service or a Pod of a Kubernetes cluster. It follows the Service: when a pod stops, new connections go to another Ready pod, so a rollout does not break it. Only your account on this Mac can use it. Nothing is published, and it needs no Cloudflare account, token, hostname or Access.</p></div>
-      <div class="card"><span class="tag">Publish</span><h3>A Service on your domain</h3><p>A Domain or Quick tunnel can serve a cluster Service. TunnelBar opens the Forward, starts <code>cloudflared</code>, and stops them together.</p></div>
-      <div class="card"><span class="tag">Import</span><h3>Bring your Kubeport Forwards</h3><p>TunnelBar can import the Forwards of a Kubeport configuration, once at first launch and on demand from the settings. The Kubeport file is only read.</p></div>
+    <div class="tabs feat-tabs" data-tabs>
+      <div role="tablist" aria-label="Choose a goal">
+        <button type="button" role="tab" id="f-dom" aria-controls="p-dom" aria-selected="true">Publish</button>
+        <button type="button" role="tab" id="f-quick" aria-controls="p-quick" aria-selected="false">Share fast</button>
+        <button type="button" role="tab" id="f-cluster" aria-controls="p-cluster" aria-selected="false">Reach a cluster</button>
+      </div>
+      <div role="tabpanel" id="p-dom" aria-labelledby="f-dom" class="feat">
+        <h3 class="feat-title">Publish on your own domain</h3>
+        <ul class="feat-list">
+          <li><strong>Your own address.</strong><span>Creates the tunnel, its DNS record and a Cloudflare Access application through the Cloudflare API.</span></li>
+          <li><strong>Protected or not started.</strong><span>A domain tunnel with nothing in front of it refuses to start, unless you mark it public on purpose.</span></li>
+          <li><strong>On and off in a click.</strong><span>Every saved tunnel has a switch in the menu bar panel. A count next to the icon shows how many run.</span></li>
+          <li><strong>Stops when unused.</strong><span>A tunnel with no traffic stops by itself. Set the delay for everything or for one.</span></li>
+        </ul>
+        <div class="viz" aria-hidden="true">
+          <div class="v-head"><span>app.example.com</span><span class="v-sw"></span></div>
+          <div class="v-chip s2">Tunnel, DNS record and Access application created</div>
+          <div class="v-chip s3"><span class="v-mono">https://app.example.com</span></div>
+          <div class="v-chip s4">Only the e-mails you allow get in</div>
+        </div>
+      </div>
+      <div role="tabpanel" id="p-quick" aria-labelledby="f-quick" class="feat">
+        <h3 class="feat-title">Share a throwaway address</h3>
+        <ul class="feat-list">
+          <li><strong>A temporary address.</strong><span>A <code>trycloudflare.com</code> address for a demo, no account needed.</span></li>
+          <li><strong>Open to whoever has it.</strong><span>Without allowed e-mails, anyone who has the address can open it, and the app warns you.</span></li>
+        </ul>
+        <div class="viz" aria-hidden="true">
+          <div class="v-head"><span>Demo</span><span class="v-sw"></span></div>
+          <div class="v-chip s2"><span class="v-mono">https://quiet-river-demo.trycloudflare.com</span></div>
+          <div class="v-chip s3">Temporary address, no account needed</div>
+          <div class="v-chip warn s4">No e-mail set: anyone with the address can open it</div>
+        </div>
+      </div>
+      <div role="tabpanel" id="p-cluster" aria-labelledby="f-cluster" class="feat">
+        <h3 class="feat-title">Reach a cluster</h3>
+        <ul class="feat-list">
+          <li><strong>A port of your Mac that reaches a Service.</strong><span>A Forward opens a port on <code>127.0.0.1</code> that leads to a Service or a Pod of a Kubernetes cluster. Nothing is published, and it needs no Cloudflare account, token, hostname or Access. Only your account on this Mac can use it.</span></li>
+          <li><strong>It follows the Service.</strong><span>When a pod stops, new connections go to another Ready pod, so a rollout does not break it.</span></li>
+          <li><strong>A Service on your domain.</strong><span>A Domain or Quick tunnel can serve a cluster Service. TunnelBar opens the Forward, starts <code>cloudflared</code>, and stops them together.</span></li>
+          <li><strong>Run it in the cluster.</strong><span>A domain tunnel can run as a <code>cloudflared</code> Deployment in a namespace, through <code>kubectl</code>.</span></li>
+          <li><strong>Bring your Kubeport Forwards.</strong><span>TunnelBar can import the Forwards of a Kubeport configuration, once at first launch and on demand from the settings. The Kubeport file is only read.</span></li>
+        </ul>
+        <div class="viz" aria-hidden="true">
+          <div class="v-head"><span>postgres-staging <span class="v-tag">Local only</span></span><span class="v-sw"></span></div>
+          <div class="v-cluster">
+            <div class="v-box"><b>Your Mac</b><span class="v-mono">127.0.0.1:5432</span></div>
+            <span class="v-arrow">&rarr;</span>
+            <div class="v-box"><b>Cluster</b>
+              <span class="v-pod pa v-mono">postgres-0</span>
+              <span class="v-pod pb v-mono">postgres-1</span>
+            </div>
+          </div>
+          <div class="v-cap"><span class="ca">Connected to postgres-0</span><span class="cb">Pod stopped. Connected to postgres-1</span></div>
+        </div>
+      </div>
     </div>
   </div>
 </section>
