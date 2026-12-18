@@ -1194,6 +1194,12 @@ impl Tunnelbar {
             .collect())
     }
 
+    /// The name of another saved Forward, or Managed tunnel that serves a cluster Service, that
+    /// keeps this local port. `except_id`: the entry being edited. Cheap: reads the saved list.
+    pub fn port_conflict(&self, local_port: u16, except_id: Option<String>) -> Option<String> {
+        self.ws.port_conflict(local_port, except_id.as_deref())
+    }
+
     /// Forwards the engine switched off since the last call because another Forward took their
     /// local port, by name. Call it when notified, like `enforce_idle_timeout`.
     pub fn take_displaced(&self) -> Vec<DisplacedView> {

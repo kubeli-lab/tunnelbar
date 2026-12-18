@@ -314,6 +314,29 @@ fn a_connection_keeps_a_forward_from_idling() {
 }
 
 #[test]
+fn the_form_asks_which_saved_entry_already_claims_a_local_port() {
+    let lab = Lab::new();
+    web(&lab);
+    let a = forward("a", 1);
+    let port = a.forward.local_port;
+    lab.save(a).unwrap();
+    lab.save(forward("b", 2)).unwrap();
+    assert_eq!(
+        lab.ws.port_conflict(port, None).as_deref(),
+        Some("forward a")
+    );
+    // The entry being edited does not conflict with itself.
+    assert_eq!(lab.ws.port_conflict(port, Some("a")), None);
+    // Another one does.
+    assert_eq!(
+        lab.ws.port_conflict(port, Some("b")).as_deref(),
+        Some("forward a")
+    );
+    assert_eq!(lab.ws.port_conflict(test_port(9), None), None);
+    assert_eq!(lab.ws.port_conflict(0, None), None);
+}
+
+#[test]
 fn two_forwards_on_one_local_port_cannot_both_run() {
     let lab = Lab::new();
     web(&lab);
