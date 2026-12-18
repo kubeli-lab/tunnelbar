@@ -2,6 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
+mod kind;
+pub use kind::Field;
+
 /// Quick Tunnel (temporary `trycloudflare.com` address), a named Tunnel whose credentials
 /// are already on this Mac, or a Managed Tunnel: created in the Cloudflare account by this
 /// app, with its public hostname, and deleted with it. A Forward is not a Cloudflare Tunnel at
@@ -442,17 +445,11 @@ impl TunnelSpec {
         if self.forward.remote_port == 0 || self.forward.local_port == 0 {
             return Err(SpecError::ZeroPort);
         }
-        let stray = [
-            ("target", !self.target.trim().is_empty()),
-            ("hostname", !self.hostname.trim().is_empty()),
-            ("allowed mail", !self.allowed_mail.is_empty()),
-            ("public setting", self.public),
-            ("Cloudflare objects", self.remote != Remote::default()),
-            ("cloudflared config", !self.config_path.is_empty()),
-            ("cluster origin", self.origin.is_some()),
-        ];
-        match stray.into_iter().find(|(_, set)| *set) {
-            Some((field, _)) => Err(SpecError::ForwardWithTunnelField(field)),
+        let stray = Field::ALL
+            .into_iter()
+            .find(|field| !Kind::Forward.owns(*field) && field.is_set(self));
+        match stray {
+            Some(field) => Err(SpecError::ForwardWithTunnelField(field.label())),
             None => Ok(()),
         }
     }
@@ -533,9 +530,6 @@ impl TunnelSpec {
         self.kind == Kind::Managed && !self.remote.access_app_id.is_empty()
     }
 
-    /// The spec as it is saved, whoever typed it: text trimmed, hostname in lowercase, and only
-    /// the fields that mean something for the kind. A public Managed Tunnel is public on purpose,
-    /// so it carries no emails.
     /// A draft with what its kind does not use taken out, so that a form can hold everything the
     /// user typed, switch kinds, and still send a spec the core accepts. The core keeps refusing
     /// stray fields on a saved spec (`validate`): this is the one place that drops them.
@@ -545,29 +539,17 @@ impl TunnelSpec {
     /// Service replaces the URL, and `cloudflared` runs on this Mac, not in a cluster. Only a
     /// Managed tunnel can run `cloudflared` in a cluster.
     pub fn for_kind(mut self) -> Self {
-        if self.kind == Kind::Forward {
-            self.target.clear();
-            self.hostname.clear();
-            self.allowed_mail.clear();
-            self.public = false;
-            self.remote = Remote::default();
-            self.config_path.clear();
-            self.origin = None;
-            return self;
-        }
-        self.forward = ForwardTarget::default();
-        if !matches!(self.kind, Kind::Quick | Kind::Managed) {
-            self.origin = None;
-        }
+        self.drop_unowned(&Field::ALL);
         if self.origin.is_some() {
             self.target.clear();
-        }
-        if self.kind != Kind::Managed || self.origin.is_some() {
             self.k8s = K8s::default();
         }
         self
     }
 
+    /// The spec as it is saved, whoever typed it: text trimmed, hostname in lowercase, and only
+    /// the fields that mean something for the kind. A public Managed Tunnel is public on purpose,
+    /// so it carries no emails.
     pub fn normalized(mut self) -> Self {
         self.name = self.name.trim().to_owned();
         self.target = self.target.trim().to_owned();
@@ -587,15 +569,8 @@ impl TunnelSpec {
             }
         }
         match self.kind {
-            Kind::Quick => {
-                self.allowed_mail = mails;
-                self.public = false;
-                self.k8s = K8s::default();
-            }
-            Kind::Named => {
-                self.public = false;
-                self.k8s = K8s::default();
-            }
+            Kind::Quick => self.allowed_mail = mails,
+            Kind::Named => {}
             Kind::Managed => {
                 if !self.public {
                     self.allowed_mail = mails;
@@ -613,8 +588,10 @@ impl TunnelSpec {
                 };
             }
         }
+        // A Forward keeps what it does not use, and `validate` refuses it: for any other kind these
+        // three go without a word.
         if self.kind != Kind::Forward {
-            self.forward = ForwardTarget::default();
+            self.drop_unowned(&[Field::Public, Field::K8s, Field::Forward]);
         }
         self
     }
@@ -652,11 +629,8 @@ impl TunnelSpec {
             None if spec.target.is_empty() => return Some(Problem::Target),
             None => {}
         }
-        let needs_hostname = match spec.kind {
-            Kind::Managed => true,
-            Kind::Named => creating || spec.is_driven(),
-            Kind::Quick | Kind::Forward => false,
-        };
+        let needs_hostname = spec.kind.owns(Field::Hostname)
+            && (spec.kind == Kind::Managed || creating || spec.is_driven());
         if needs_hostname && !valid_hostname(&spec.hostname) {
             return Some(Problem::Hostname);
         }
