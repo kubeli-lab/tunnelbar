@@ -317,6 +317,18 @@ impl TunnelSpec {
         self.origin.is_some()
     }
 
+    /// The local port this entry keeps for itself, if it keeps one: a Forward's, or the port a
+    /// Managed tunnel's origin was given, because its address in Cloudflare points at it. A Quick
+    /// tunnel picks a free port at each start and keeps none. `None` while no port is chosen.
+    pub fn claimed_local_port(&self) -> Option<u16> {
+        let port = match (self.kind, &self.origin) {
+            (Kind::Forward, _) => self.forward.local_port,
+            (Kind::Managed, Some(origin)) => origin.local_port,
+            _ => 0,
+        };
+        (port != 0).then_some(port)
+    }
+
     /// Rejects what would break the `cloudflared` command line.
     /// The spec is the only input that reaches the argument list, so it is checked here.
     pub fn validate(&self) -> Result<(), SpecError> {
@@ -816,6 +828,34 @@ mod tests {
             }),
             target: String::new(),
             ..managed(&["me@x.fr"], false)
+        }
+    }
+
+    #[test]
+    fn a_forward_and_a_managed_origin_claim_their_local_port_a_quick_one_does_not() {
+        let forward = TunnelSpec {
+            kind: Kind::Forward,
+            forward: ForwardTarget {
+                local_port: 15432,
+                ..ForwardTarget::default()
+            },
+            ..TunnelSpec::default()
+        };
+        assert_eq!(forward.claimed_local_port(), Some(15432));
+        assert_eq!(chained_managed().claimed_local_port(), Some(43210));
+        // A Quick tunnel picks a free port at each start: nothing is kept for it.
+        let mut quick = chained_quick();
+        quick.origin.as_mut().unwrap().local_port = 5555;
+        assert_eq!(quick.claimed_local_port(), None);
+        // No port chosen yet, and no cluster: nothing claimed.
+        assert_eq!(forward_without_port().claimed_local_port(), None);
+        assert_eq!(managed(&[], false).claimed_local_port(), None);
+    }
+
+    fn forward_without_port() -> TunnelSpec {
+        TunnelSpec {
+            kind: Kind::Forward,
+            ..TunnelSpec::default()
         }
     }
 

@@ -327,6 +327,20 @@ impl Workspace {
 
     // MARK: Reading
 
+    /// The name of another saved entry that keeps `port` on this Mac, for the form to warn about.
+    /// `except` is the entry being edited, which never conflicts with itself.
+    pub fn port_conflict(&self, port: u16, except: Option<&str>) -> Option<String> {
+        if port == 0 {
+            return None;
+        }
+        let config = lock(&self.config);
+        config
+            .tunnels
+            .iter()
+            .find(|t| Some(t.id.as_str()) != except && t.claimed_local_port() == Some(port))
+            .map(|t| t.name.clone())
+    }
+
     /// Saved Tunnels, in config order, with their live state.
     pub fn tunnels(&self) -> Vec<TunnelStatus> {
         let (specs, default_idle) = {

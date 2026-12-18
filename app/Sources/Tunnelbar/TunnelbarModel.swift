@@ -350,9 +350,10 @@ final class TunnelbarModel {
         return try await Task.detached { try core.forwardTargets(context: context, namespace: namespace) }.value
     }
 
-    /// The name of another saved Forward that listens on this local port, if there is one.
+    /// The name of another saved entry that keeps this local port (a Forward, or a Managed tunnel that
+    /// serves a cluster Service), if there is one. The core decides; this only asks.
     func forwardSharing(port: UInt16, except id: String?) -> String? {
-        tunnels.first { $0.spec.kind == .forward && $0.spec.id != id && $0.spec.forwardLocalPort == port }?.spec.name
+        core?.portConflict(localPort: port, exceptId: id)
     }
 
     func clusterLogs(_ id: String) async -> [String] {
