@@ -287,7 +287,7 @@ fn classify_status(code: u16, message: &str) -> Fault {
 /// Text of a kube-rs error that is safe to show in the panel, a notification or the CLI.
 /// An auth error found anywhere in the chain (a token refresh fails inside the client's
 /// middleware) is described by `describe_auth` instead of the whole chain.
-fn describe(err: &kube::Error) -> String {
+pub(crate) fn describe(err: &kube::Error) -> String {
     if let kube::Error::Auth(e) = err {
         return describe_auth(e);
     }

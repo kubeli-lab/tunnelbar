@@ -5,6 +5,7 @@ use k8s_openapi::api::core::v1::{Namespace, Pod, Service};
 use kube::api::ListParams;
 use kube::{Api, Client};
 
+use crate::forward::cluster::kube::describe;
 use crate::forward::config::Target;
 use crate::forward::resolve::service_backend;
 
@@ -26,7 +27,7 @@ pub async fn namespaces(client: Client) -> Result<Vec<String>, String> {
     let list = Api::<Namespace>::all(client)
         .list(&ListParams::default())
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| describe(&e))?;
     let mut names: Vec<String> = list
         .items
         .into_iter()
@@ -41,11 +42,11 @@ pub async fn targets(client: Client, namespace: &str) -> Result<Vec<TargetChoice
     let services = Api::<Service>::namespaced(client.clone(), namespace)
         .list(&ListParams::default())
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| describe(&e))?;
     let pods = Api::<Pod>::namespaced(client, namespace)
         .list(&ListParams::default().fields("status.phase=Running"))
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| describe(&e))?;
 
     Ok(choices(&services.items, &pods.items))
 }
@@ -151,5 +152,44 @@ mod tests {
                 name: Some("http".into())
             }]
         );
+    }
+
+    /// A client whose credential plugin hands out an expired token once, then always fails, with a
+    /// secret in its arguments: the first request has to refresh the token, and that fails.
+    fn client_with_failing_plugin() -> Client {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let marker = std::env::temp_dir().join(format!(
+            "tunnelbar-catalog-plugin-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_file(&marker);
+        let script = format!(
+            r#"if [ -e '{m}' ]; then exit 1; fi; touch '{m}'; echo '{{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{{"token":"t","expirationTimestamp":"2000-01-01T00:00:00Z"}}}}'"#,
+            m = marker.display()
+        );
+        let mut config = kube::Config::new("http://127.0.0.1:1".parse().unwrap());
+        config.auth_info.exec = Some(kube::config::ExecConfig {
+            api_version: Some("client.authentication.k8s.io/v1".into()),
+            command: Some("sh".into()),
+            args: Some(vec![
+                "-c".into(),
+                script,
+                "sh".into(),
+                "--client-secret=SECRET_ARG".into(),
+            ]),
+            interactive_mode: Some(kube::config::ExecInteractiveMode::Never),
+            ..Default::default()
+        });
+        Client::try_from(config).unwrap()
+    }
+
+    #[tokio::test]
+    async fn list_errors_never_show_credential_plugin_secrets() {
+        let namespaces = namespaces(client_with_failing_plugin()).await;
+        let targets = targets(client_with_failing_plugin(), "default").await;
+        for error in [namespaces.unwrap_err(), targets.unwrap_err()] {
+            assert!(!error.contains("SECRET"), "{error}");
+        }
     }
 }
