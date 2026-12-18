@@ -33,7 +33,7 @@ impl Workspace {
             let local = config
                 .tunnels
                 .iter()
-                .filter(|spec| spec.kind != Kind::Forward)
+                .filter(|spec| spec.placement() != Placement::Forward)
                 .cloned()
                 .collect::<Vec<_>>();
             (config.idle_minutes, local, config.tunnels.clone())
@@ -87,7 +87,7 @@ impl Workspace {
 
     /// One look at a Tunnel's traffic counters.
     fn look(&self, spec: &TunnelSpec, kubectl: Option<&Kubectl>) -> Look {
-        if spec.in_cluster() {
+        if spec.placement() == Placement::Deployment {
             if !matches!(
                 lock(&self.clusters).get(&spec.id),
                 Some(ClusterState::Running)

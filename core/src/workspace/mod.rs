@@ -26,7 +26,7 @@ use crate::k8s::{self, ClusterState, KubeError, Kubectl};
 use crate::kubeport::ImportError;
 use crate::manage;
 use crate::process::{Notify, ProcessError, State, Supervisor};
-use crate::spec::{Kind, SpecError, TunnelSpec};
+use crate::spec::{Kind, Placement, SpecError, TunnelSpec};
 use chain::Chains;
 pub use forwards::DiscoveryError;
 use forwards::Forwards;
@@ -159,13 +159,15 @@ impl Summary {
             running: tunnels.iter().filter(active).count() as u32,
             quit_stops_tunnels: tunnels
                 .iter()
-                .any(|t| t.state.is_active() && !t.spec.in_cluster()),
+                .any(|t| t.state.is_active() && t.spec.placement().ends_with_the_app()),
             // A Forward's idle timeout is the engine's, but its stop is only reported to the app
             // by `enforce_idle_timeout`, so the app has to call it while one runs.
             needs_idle_watch: tunnels
                 .iter()
                 .any(|t| t.state.is_active() && t.idle_minutes > 0),
-            has_cluster_tunnels: tunnels.iter().any(|t| t.spec.in_cluster()),
+            has_cluster_tunnels: tunnels
+                .iter()
+                .any(|t| t.spec.placement() == Placement::Deployment),
         }
     }
 }
@@ -355,11 +357,13 @@ impl Workspace {
             .into_iter()
             .map(|mut spec| {
                 let idle_minutes = spec.idle_minutes.unwrap_or(default_idle);
-                let forward = (spec.kind == Kind::Forward).then(|| self.forwards.status(&spec.id));
+                let placement = spec.placement();
+                let forward =
+                    (placement == Placement::Forward).then(|| self.forwards.status(&spec.id));
                 let mut origin_forward = None;
                 let (state, url, logs) = if let Some(status) = &forward {
                     forward_view(&spec, status)
-                } else if spec.is_chained() {
+                } else if placement == Placement::Chain {
                     let live = self.forwards.status(&spec.id);
                     let run = chains.get(&spec.id);
                     if let (Some(origin), Some(run)) = (spec.origin.as_mut(), run) {
@@ -374,7 +378,7 @@ impl Workspace {
                     );
                     origin_forward = Some(shown);
                     view
-                } else if spec.in_cluster() {
+                } else if placement == Placement::Deployment {
                     cluster_view(&spec, clusters.get(&spec.id))
                 } else {
                     local_view(&spec, supervisor.status(&spec.id))
