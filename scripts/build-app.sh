@@ -23,6 +23,7 @@ cp "$BIN_DIR/Tunnelbar" "$APP/Contents/MacOS/Tunnelbar"
 cp "$ROOT/app/Info.plist" "$APP/Contents/Info.plist"
 cp -R "$ROOT/app/Resources/"*.lproj "$APP/Contents/Resources/"
 cp "$ROOT/app/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$APP/Contents/Resources/"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$APP/Contents/Info.plist"
 
