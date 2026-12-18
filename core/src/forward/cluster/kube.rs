@@ -76,7 +76,7 @@ impl KubeConnector {
         let config = KubeConfig::from_custom_kubeconfig(file, &options)
             .await
             .map_err(|e| Reason::Kubeconfig {
-                detail: format!("{context}: {e}"),
+                detail: format!("{context}: {}", describe_kubeconfig(&e)),
             })?;
         let client = Client::try_from(config).map_err(|e| Reason::Kubeconfig {
             detail: format!("{context}: {}", describe(&e)),
@@ -101,7 +101,7 @@ impl KubeConnector {
                 .try_fold(Kubeconfig::default(), |acc, next| acc.merge(next?))
         };
         result.map_err(|e| Reason::Kubeconfig {
-            detail: e.to_string(),
+            detail: describe_kubeconfig(&e),
         })
     }
 }
@@ -301,6 +301,17 @@ pub(crate) fn describe(err: &kube::Error) -> String {
     err.to_string()
 }
 
+/// Text of a kubeconfig error that is safe to show. The YAML parser quotes the lines it choked
+/// on, below its one-line summary ("line 3 column 8: expected sequence start"), and those lines
+/// can hold a token or a client key: keep the summary.
+fn describe_kubeconfig(err: &kube::config::KubeconfigError) -> String {
+    err.to_string()
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
+
 /// kube-rs puts an `exec` plugin's arguments, environment and output in its error text;
 /// they can hold secrets (`--client-secret`, tokens). Keep the exit status only.
 fn describe_auth(err: &AuthError) -> String {
@@ -350,6 +361,32 @@ fn inject_exec_path(kubeconfig: &mut Kubeconfig, path: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A kubeconfig that does not parse is shown to the user (panel, notification, CLI). The parser's
+    /// message quotes the lines it choked on, and those lines can hold a token.
+    #[test]
+    fn a_kubeconfig_that_does_not_parse_never_shows_its_own_lines() {
+        let dir = std::env::temp_dir().join(format!("tunnelbar-kubeconfig-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config");
+        let connector = KubeConnector::new(KubeEnv {
+            kubeconfig: Vec::new(),
+            exec_path: None,
+        });
+        for body in [
+            "apiVersion: v1\nkind: Config\nusers: sup3rsecrettoken\n",
+            "apiVersion: v1\nkind: Config\nusers:\n  - name: a\n    user:\n      token: [sup3rsecrettoken]\n",
+        ] {
+            std::fs::write(&path, body).unwrap();
+            let Err(Reason::Kubeconfig { detail }) = connector.read_kubeconfig(Some(&path)) else {
+                panic!("a kubeconfig that does not parse is refused");
+            };
+            assert!(!detail.contains("sup3rsecrettoken"), "{detail}");
+            assert!(!detail.contains('\n'), "one line, no excerpt: {detail}");
+            assert!(detail.contains("line"), "it still says where: {detail}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn injects_path_only_into_exec_plugins_without_one() {
