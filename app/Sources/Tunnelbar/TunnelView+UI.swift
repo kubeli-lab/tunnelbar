@@ -33,7 +33,7 @@ extension TunnelView {
     }
 
     var subtitleColor: Color {
-        if case .failed = state { .red } else { .secondary }
+        if case .failed = state { .primary } else { .secondary }
     }
 }
 
@@ -48,30 +48,47 @@ extension HealthView {
     }
 }
 
+/// One place a Tunnel lives: an icon, its color, and what it means in words.
+struct Place {
+    let symbol: String
+    let color: Color
+    let text: String
+}
+
 /// Where a Tunnel lives: a laptop when it is saved on this Mac (colored by what its process is
-/// doing), a cloud when it exists in the Cloudflare account (colored by the health Cloudflare
-/// reports). A Quick Tunnel only has the laptop; an account Tunnel this app does not know only
-/// has the cloud.
+/// doing), a pod when it runs in a cluster, a cloud when it exists in the Cloudflare account
+/// (colored by the health Cloudflare reports). A Quick Tunnel only has the laptop and a timer; an
+/// account Tunnel this app does not know only has the cloud.
+func places(local: TunnelView?, cloud: RemoteTunnelView?) -> [Place] {
+    var found: [Place] = []
+    if let local {
+        found.append(
+            local.spec.inCluster
+                ? Place(symbol: "shippingbox", color: local.color, text: L("badge.cluster"))
+                : Place(symbol: "laptopcomputer", color: local.color, text: L("badge.local")))
+    }
+    if cloud != nil || (local?.spec.remoteBacked ?? false) {
+        // A stopped tunnel is "down" for Cloudflare: that is normal, not an alarm.
+        let expectedDown = cloud?.health == .down && !(local?.active ?? true)
+        found.append(
+            Place(
+                symbol: "cloud.fill", color: expectedDown ? .gray : (cloud?.health.color ?? .gray),
+                text: cloud.map { L("badge.cloudHealth", $0.health.text) } ?? L("badge.cloud")))
+    } else if local?.spec.kind == .quick {
+        found.append(Place(symbol: "timer", color: .secondary, text: L("badge.quick")))
+    }
+    return found
+}
+
 struct LocationBadges: View {
     let local: TunnelView?
     let cloud: RemoteTunnelView?
 
-    private var inCloud: Bool { cloud != nil || (local?.spec.remoteBacked ?? false) }
-
     var body: some View {
         HStack(spacing: 4) {
-            if let local {
-                if local.spec.inCluster {
-                    Image(systemName: "shippingbox").foregroundStyle(local.color).help(L("badge.cluster"))
-                } else {
-                    Image(systemName: "laptopcomputer").foregroundStyle(local.color).help(L("badge.local"))
-                }
-            }
-            if inCloud {
-                Image(systemName: "cloud.fill").foregroundStyle(cloud?.health.color ?? .gray)
-                    .help(cloud.map { L("badge.cloudHealth", $0.health.text) } ?? L("badge.cloud"))
-            } else if local?.spec.kind == .quick {
-                Image(systemName: "timer").foregroundStyle(.secondary).help(L("badge.quick"))
+            ForEach(places(local: local, cloud: cloud), id: \.symbol) { place in
+                Image(systemName: place.symbol).foregroundStyle(place.color)
+                    .help(place.text).accessibilityLabel(place.text)
             }
         }
         .font(.subheadline)
@@ -90,8 +107,8 @@ struct CloudStatus: View {
             if !errorsOnly { Text(L("remote.noToken")).font(.subheadline).foregroundStyle(.secondary) }
         case .loading: if !errorsOnly { ProgressView().controlSize(.mini) }
         case .failed(let detail):
-            Label(detail, systemImage: "exclamationmark.triangle.fill").font(.subheadline)
-                .foregroundStyle(.red).textSelection(.enabled)
+            NoteLabel(text: detail, systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .primary)
+                .textSelection(.enabled)
         case .viaCli: if !errorsOnly { Text(L("remote.viaCli")).font(.subheadline).foregroundStyle(.secondary) }
         case .loaded: EmptyView()
         }
@@ -121,12 +138,18 @@ struct RoutesView: View {
     }
 }
 
-/// What the two location icons mean.
+/// What the location icons mean.
 struct Legend: View {
     var body: some View {
-        HStack(spacing: 12) {
-            Label(L("legend.local"), systemImage: "laptopcomputer")
-            Label(L("legend.cloud"), systemImage: "cloud.fill")
+        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 2) {
+            GridRow {
+                Label(L("legend.local"), systemImage: "laptopcomputer")
+                Label(L("legend.cloud"), systemImage: "cloud.fill")
+            }
+            GridRow {
+                Label(L("legend.cluster"), systemImage: "shippingbox")
+                Label(L("legend.quick"), systemImage: "timer")
+            }
         }
         .font(.subheadline).foregroundStyle(.secondary)
     }
@@ -186,10 +209,13 @@ struct IconButton: View {
 struct StateGlyph: View {
     let local: TunnelView?
     let cloud: RemoteTunnelView?
+    var pending: Pending?
 
     var body: some View {
         Group {
-            if let local {
+            if pending != nil {
+                ProgressView().controlSize(.mini)
+            } else if let local {
                 switch local.state {
                 case .idle: Image(systemName: "circle").foregroundStyle(.secondary)
                 case .starting: ProgressView().controlSize(.mini)
@@ -213,12 +239,15 @@ struct StateGlyph: View {
 extension TunnelEntry {
     /// The line under the name: state in words, then what it is about.
     var stateLine: String {
+        if let pending { return pending.text }
         if let local { return local.subtitle }
         return cloud?.health.text ?? ""
     }
 
     /// What VoiceOver reads for the whole row.
-    var spokenLabel: String { L("a11y.row", name, stateLine) }
+    var spokenLabel: String {
+        ([L("a11y.row", name, stateLine)] + places(local: local, cloud: cloud).map(\.text)).joined(separator: ", ")
+    }
 }
 
 /// One tunnel in the list: state, name, places, and the state in words.
@@ -227,7 +256,7 @@ struct EntryRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            StateGlyph(local: entry.local, cloud: entry.cloud)
+            StateGlyph(local: entry.local, cloud: entry.cloud, pending: entry.pending)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text(entry.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
@@ -238,7 +267,7 @@ struct EntryRow: View {
                     .lineLimit(1).truncationMode(.middle)
             }
         }
-        .help(entry.name)
+        .help(entry.name + "\n" + entry.stateLine)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(entry.spokenLabel)
     }

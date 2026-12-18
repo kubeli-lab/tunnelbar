@@ -10,6 +10,8 @@ struct SettingsView: View {
     @State private var launchAtLogin = false
     @FocusState private var pathFocused: Bool
     @State private var showPermissions = false
+    @State private var confirmingTokenRemoval = false
+    @State private var confirmingLogout = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -39,6 +41,18 @@ struct SettingsView: View {
             launchAtLogin = model.launchAtLogin
         }
         .onDisappear { applyPath() }
+        .confirmationDialog(L("settings.tokenRemoveTitle"), isPresented: $confirmingTokenRemoval, titleVisibility: .visible) {
+            Button(L("settings.tokenRemove"), role: .destructive) { model.removeToken() }
+            Button(L("form.cancel"), role: .cancel) {}
+        } message: {
+            Text(L("settings.tokenRemoveConfirm"))
+        }
+        .confirmationDialog(L("settings.cliLogoutTitle"), isPresented: $confirmingLogout, titleVisibility: .visible) {
+            Button(L("settings.cliLogout"), role: .destructive) { model.logoutCli() }
+            Button(L("form.cancel"), role: .cancel) {}
+        } message: {
+            Text(L("settings.cliLogoutConfirm"))
+        }
     }
 
     private var tokenSection: some View {
@@ -48,7 +62,7 @@ struct SettingsView: View {
                 HStack(alignment: .firstTextBaseline) {
                     tokenStatus
                     Spacer()
-                    Button(L("settings.tokenRemove"), role: .destructive) { model.removeToken() }
+                    Button(L("settings.tokenRemove"), role: .destructive) { confirmingTokenRemoval = true }
                 }
             } else {
                 VStack(alignment: .leading, spacing: 4) {
@@ -99,7 +113,7 @@ struct SettingsView: View {
                 Text(L("settings.tokenChecking")).font(.subheadline).foregroundStyle(.secondary)
             }
         case .failed(let detail):
-            NoteLabel(text: L("settings.tokenRejected", detail), systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .red)
+            NoteLabel(text: L("settings.tokenRejected", detail), systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .primary)
                 .textSelection(.enabled)
         case .loaded:
             NoteLabel(text: L("settings.tokenValid"), systemImage: "checkmark.seal", tint: .green)
@@ -146,7 +160,7 @@ struct SettingsView: View {
                     if model.installing { ProgressView().controlSize(.small) }
                 }
                 if let error = model.installError {
-                    NoteLabel(text: error, systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .red)
+                    NoteLabel(text: error, systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .primary)
                         .textSelection(.enabled)
                 }
             }
@@ -183,7 +197,7 @@ struct SettingsView: View {
                     HStack {
                         NoteLabel(text: L("settings.cliLoggedIn"), systemImage: "checkmark.seal", tint: .green, textColor: .primary)
                         Spacer()
-                        Button(L("settings.cliLogout"), role: .destructive) { model.logoutCli() }
+                        Button(L("settings.cliLogout"), role: .destructive) { confirmingLogout = true }
                     }
                     detail(L("settings.cliAccount"), shortId(model.cli.accountId))
                     detail(L("settings.cliZone"), shortId(model.cli.zoneId))

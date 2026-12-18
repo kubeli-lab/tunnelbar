@@ -28,7 +28,7 @@ struct InstallPrompt: View {
                 Button(L("install.get")) { confirming = true }
             }
             if let error = model.installError {
-                NoteLabel(text: error, systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .red)
+                NoteLabel(text: error, systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .primary)
                     .textSelection(.enabled)
             }
         }
