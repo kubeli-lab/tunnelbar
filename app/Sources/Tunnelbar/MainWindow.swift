@@ -312,16 +312,16 @@ private struct TunnelDetail: View {
             LocationBadges(local: tunnel, cloud: cloud).font(.body)
             Spacer(minLength: 8)
             Button {
-                tunnel.active ? model.stop(spec.id) : model.start(spec.id)
+                tunnel.switchedOn ? model.stop(spec.id) : model.start(spec.id)
             } label: {
                 if pending == .starting {
                     Label(L("state.starting"), systemImage: "play.fill")
                 } else {
-                    Label(tunnel.active ? L("row.stop") : L("row.start"), systemImage: tunnel.active ? "stop.fill" : "play.fill")
+                    Label(tunnel.switchedOn ? L("row.stop") : L("row.start"), systemImage: tunnel.switchedOn ? "stop.fill" : "play.fill")
                 }
             }
             .buttonStyle(.borderedProminent)
-            .disabled(pending != nil || (!tunnel.active && !model.coreReady))
+            .disabled(pending != nil || (!tunnel.switchedOn && !model.coreReady))
             .fixedSize()
         }
     }
@@ -351,13 +351,13 @@ private struct TunnelDetail: View {
         NoteLabel(text: L("detail.forwardLocalOnly"), systemImage: "lock.fill", tint: .green)
         if let deadline = tunnel.forward?.idleDeadlineUnix {
             IdleCountdown(deadline: deadline)
-        } else if tunnel.active {
+        } else if tunnel.switchedOn {
             NoteLabel(text: idleText, systemImage: "timer", tint: .secondary)
         }
         HStack {
-            Button(L("row.edit"), action: edit).disabled(tunnel.active || !model.coreReady)
-            Button(L("row.deleteMenu"), role: .destructive) { confirmingDelete = true }.disabled(tunnel.active)
-            if tunnel.active { Text(L("row.stopFirstForward")).font(.subheadline).foregroundStyle(.secondary) }
+            Button(L("row.edit"), action: edit).disabled(tunnel.switchedOn || !model.coreReady)
+            Button(L("row.deleteMenu"), role: .destructive) { confirmingDelete = true }.disabled(tunnel.switchedOn)
+            if tunnel.switchedOn { Text(L("row.stopFirstForward")).font(.subheadline).foregroundStyle(.secondary) }
         }
     }
 
@@ -388,7 +388,7 @@ private struct TunnelDetail: View {
                 text: L("detail.inCluster", spec.k8sNamespace, spec.k8sContext.isEmpty ? L("form.contextCurrent") : spec.k8sContext),
                 systemImage: "shippingbox", tint: .secondary)
         }
-        if tunnel.active { NoteLabel(text: idleText, systemImage: "timer", tint: .secondary) }
+        if tunnel.switchedOn { NoteLabel(text: idleText, systemImage: "timer", tint: .secondary) }
         if let cloud {
             VStack(alignment: .leading, spacing: 4) {
                 NoteLabel(text: L("badge.cloudHealth", cloud.health.text), systemImage: "cloud.fill", tint: cloud.health.color)
@@ -405,14 +405,14 @@ private struct TunnelDetail: View {
             }
         }
         HStack {
-            Button(L("row.edit"), action: edit).disabled(tunnel.active || pending != nil || !model.coreReady)
+            Button(L("row.edit"), action: edit).disabled(tunnel.switchedOn || pending != nil || !model.coreReady)
             if spec.remoteBacked {
                 Button(L("row.deleteMenu"), role: .destructive) { confirmingDelete = true }
-                    .disabled(tunnel.active || pending != nil)
+                    .disabled(tunnel.switchedOn || pending != nil)
             } else {
-                Button(L("row.remove")) { confirmingRemove = true }.disabled(tunnel.active || pending != nil)
+                Button(L("row.remove")) { confirmingRemove = true }.disabled(tunnel.switchedOn || pending != nil)
             }
-            if tunnel.active { Text(L("row.stopFirst")).font(.subheadline).foregroundStyle(.secondary) }
+            if tunnel.switchedOn { Text(L("row.stopFirst")).font(.subheadline).foregroundStyle(.secondary) }
         }
         if spec.inCluster {
             ClusterLogs(model: model, id: spec.id)

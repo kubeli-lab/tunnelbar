@@ -105,6 +105,19 @@ pub struct TunnelStatus {
     pub idle_minutes: u32,
 }
 
+impl TunnelStatus {
+    /// The user turned it on and has not turned it off. A Tunnel is switched on while it starts or
+    /// runs. A Forward is switched on in every state but `Inactive`, so one in `Error` still is:
+    /// the engine stops retrying, and only switching it off and on again starts it over. Not the
+    /// same as running: see `Summary::running`.
+    pub fn switched_on(&self) -> bool {
+        match &self.forward {
+            Some(forward) => forward.active,
+            None => self.state.is_active(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GlobalState {
     /// No Tunnel runs.

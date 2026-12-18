@@ -103,13 +103,13 @@ private struct PanelRow: View {
                 Toggle(
                     tunnel.spec.name,
                     isOn: Binding(
-                        get: { tunnel.active || entry.pending == .starting },
+                        get: { tunnel.switchedOn || entry.pending == .starting },
                         set: { $0 ? model.start(tunnel.spec.id) : model.stop(tunnel.spec.id) })
                 )
                 .toggleStyle(.switch)
                 .labelsHidden()
                 .disabled(entry.pending != nil)
-                .help(tunnel.active ? L("row.stop") : L("row.start"))
+                .help(tunnel.switchedOn ? L("row.stop") : L("row.start"))
             }
         }
     }

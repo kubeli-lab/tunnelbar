@@ -452,3 +452,49 @@ fn a_tunnel_with_a_url_and_a_service_is_refused_and_nothing_is_created() {
     ));
     assert!(f.ws.tunnels().is_empty());
 }
+
+fn status_of(state: RunState, forward: Option<ForwardStatus>) -> TunnelStatus {
+    TunnelStatus {
+        spec: TunnelSpec::default(),
+        state,
+        url: None,
+        logs: Vec::new(),
+        forward,
+        origin_forward: None,
+        idle_minutes: 0,
+    }
+}
+
+#[test]
+fn a_tunnel_is_switched_on_while_it_starts_or_runs() {
+    assert!(status_of(RunState::Starting, None).switched_on());
+    assert!(status_of(RunState::Running, None).switched_on());
+    assert!(!status_of(RunState::Idle, None).switched_on());
+    assert!(!status_of(RunState::Failed("exit 1".into()), None).switched_on());
+}
+
+#[test]
+fn a_forward_in_error_is_switched_on_but_not_running() {
+    use crate::forward::{RealState, Reason};
+    let on = |real| ForwardStatus {
+        active: true,
+        real,
+        idle_deadline: None,
+    };
+    let failed = RunState::Failed("denied".into());
+    // The engine stops retrying; only switching it off and on again starts it over.
+    let error = status_of(
+        failed.clone(),
+        Some(on(Some(RealState::Error(Reason::NoReadyPod)))),
+    );
+    assert!(error.switched_on());
+    assert!(!error.state.is_active());
+    // Off, whatever the engine remembers.
+    let off = ForwardStatus {
+        active: false,
+        real: Some(RealState::Error(Reason::NoReadyPod)),
+        idle_deadline: None,
+    };
+    assert!(!status_of(RunState::Idle, Some(off)).switched_on());
+    assert!(status_of(RunState::Starting, Some(on(None))).switched_on());
+}
