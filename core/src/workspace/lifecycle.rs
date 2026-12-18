@@ -16,14 +16,15 @@ impl Workspace {
         let spec = self.find(id)?;
         // A new run gets its whole idle timeout, whatever the previous one had counted.
         lock(&self.idle).forget(id);
-        if spec.kind == Kind::Forward {
+        let placement = spec.placement();
+        if placement == Placement::Forward {
             spec.validate()?;
             let config = lock(&self.config);
             self.forwards
                 .activate(&config.tunnels, config.idle_minutes, id, None);
             return Ok(());
         }
-        if spec.is_chained() {
+        if placement == Placement::Chain {
             return self.start_chained(&spec, api_token);
         }
         if spec.kind != Kind::Managed {
@@ -40,7 +41,7 @@ impl Workspace {
             .env
             .client
             .run_token(&auth.token, &r.account_id, &r.tunnel_id)?;
-        if spec.in_cluster() {
+        if placement == Placement::Deployment {
             // The token goes into a Secret in the namespace, through kubectl's standard input.
             let name = k8s::resource_name(&r.tunnel_id)?;
             self.kubectl()?.apply(&spec.k8s, &name, &run_token, 1)?;
@@ -66,17 +67,20 @@ impl Workspace {
     }
 
     pub(super) fn stop_spec(&self, spec: &TunnelSpec) -> Result<()> {
-        if spec.kind == Kind::Forward {
-            self.forwards.deactivate(&spec.id);
-            return Ok(());
-        }
-        if spec.is_chained() {
-            self.stop_chain(&spec.id);
-            return Ok(());
-        }
-        if !spec.in_cluster() {
-            lock(&self.supervisor).stop(&spec.id);
-            return Ok(());
+        match spec.placement() {
+            Placement::Forward => {
+                self.forwards.deactivate(&spec.id);
+                return Ok(());
+            }
+            Placement::Chain => {
+                self.stop_chain(&spec.id);
+                return Ok(());
+            }
+            Placement::Process => {
+                lock(&self.supervisor).stop(&spec.id);
+                return Ok(());
+            }
+            Placement::Deployment => {}
         }
         let name = k8s::resource_name(&spec.remote.tunnel_id)?;
         match self.kubectl()?.scale(&spec.k8s, &name, 0) {
@@ -146,7 +150,7 @@ impl Workspace {
     fn delete_managed(&self, api_token: Option<&str>, spec: &TunnelSpec) -> Result<()> {
         let auth = self.auth(api_token)?;
         self.stop_and_wait(&spec.id);
-        if spec.in_cluster() {
+        if spec.placement() == Placement::Deployment {
             // Before the Cloudflare side: a Deployment left running would crash-loop on a token
             // for a Tunnel that no longer exists. If the cluster is unreachable the deletion stops
             // here and can be retried.

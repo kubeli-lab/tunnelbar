@@ -37,7 +37,7 @@ impl Workspace {
     /// `tunnels()` reads, with the typed state, the connected pod and the idle deadline.
     pub fn forward_status(&self, id: &str) -> Option<ForwardStatus> {
         let spec = self.find(id).ok()?;
-        (spec.kind == Kind::Forward).then(|| self.forwards.status(id))
+        (spec.placement() == Placement::Forward).then(|| self.forwards.status(id))
     }
 
     /// The config the engine thread is started with, if a question starts it.
@@ -73,7 +73,7 @@ impl Workspace {
         let specs: Vec<TunnelSpec> = lock(&self.config)
             .tunnels
             .iter()
-            .filter(|s| s.in_cluster())
+            .filter(|s| s.placement() == Placement::Deployment)
             .cloned()
             .collect();
         let Ok(kubectl) = self.kubectl() else {

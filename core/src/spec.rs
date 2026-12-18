@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 
 mod kind;
 pub use kind::Field;
+mod placement;
+pub use placement::Placement;
 
 /// Quick Tunnel (temporary `trycloudflare.com` address), a named Tunnel whose credentials
 /// are already on this Mac, or a Managed Tunnel: created in the Cloudflare account by this
