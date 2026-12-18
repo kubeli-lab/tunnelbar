@@ -69,7 +69,8 @@ brew install --cask kubeli-lab/tap/tunnelbar
 Or download `TunnelBar-X.Y.Z.zip` from the [latest release](https://github.com/kubeli-lab/tunnelbar/releases/latest).
 
 Requires Apple silicon and macOS 14 or later. The app is signed ad hoc and not notarized: if macOS refuses to
-open it, run `xattr -dr com.apple.quarantine /Applications/TunnelBar.app` once.
+open it, run `xattr -dr com.apple.quarantine /Applications/TunnelBar.app`. Run it again after each update: the
+cask installs a new copy, which macOS quarantines again.
 
 ## Get started
 

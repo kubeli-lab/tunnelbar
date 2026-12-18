@@ -113,8 +113,8 @@ Vous pouvez aussi télécharger `TunnelBar-X.Y.Z.zip` depuis la
 [dernière version](https://github.com/kubeli-lab/tunnelbar/releases/latest) et déplacer `TunnelBar.app` dans
 Applications.
 
-TunnelBar est signé « ad hoc » et n'est pas notarisé par Apple. Si macOS refuse de l'ouvrir, lancez ceci une
-fois :
+TunnelBar est signé « ad hoc » et n'est pas notarisé par Apple. Si macOS refuse de l'ouvrir, lancez ceci.
+Relancez-le après chaque mise à jour, car la nouvelle copie est de nouveau mise en quarantaine :
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/TunnelBar.app
