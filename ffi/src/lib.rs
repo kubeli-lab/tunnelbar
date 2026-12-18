@@ -1063,6 +1063,13 @@ pub fn spec_problem(spec: SpecView, creating: bool) -> Option<SpecProblem> {
         .map(Into::into)
 }
 
+/// Whether something already listens on this local port (127.0.0.1 or [::1]), as the engine would
+/// find it at the start. Cheap: bind and release. A port of 0 is never in use.
+#[uniffi::export]
+pub fn local_port_in_use(port: u16) -> bool {
+    tunnelbar_core::forward::HeldPort::in_use(port)
+}
+
 /// The idle timeouts a user can pick, in minutes; 0 = never.
 #[uniffi::export]
 pub fn idle_choices() -> Vec<u32> {
@@ -1961,6 +1968,16 @@ local_port = 15432
         );
         assert!(!kind(Kind::Quick, ""));
         assert!(!kind(Kind::Forward, ""));
+    }
+
+    #[test]
+    fn the_form_probes_a_local_port_the_way_the_engine_binds_it() {
+        let held = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = held.local_addr().unwrap().port();
+        assert!(local_port_in_use(port));
+        drop(held);
+        assert!(!local_port_in_use(port));
+        assert!(!local_port_in_use(0));
     }
 
     #[test]

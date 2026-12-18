@@ -69,6 +69,16 @@ impl HeldPort {
     pub fn port(&self) -> u16 {
         self.v4.local_addr().map_or(0, |addr| addr.port())
     }
+
+    /// Whether something already listens on `port` on 127.0.0.1 or on [::1]: the two addresses
+    /// the engine binds, and the two ways it answers `PortInUse`. Binding and dropping leaves
+    /// nothing open. Port 0 (not chosen) is never in use.
+    pub fn in_use(port: u16) -> bool {
+        let taken = |bound: std::io::Result<std::net::TcpListener>| matches!(bound, Err(e) if e.kind() == ErrorKind::AddrInUse);
+        port != 0
+            && (taken(std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)))
+                || taken(std::net::TcpListener::bind((Ipv6Addr::LOCALHOST, port))))
+    }
 }
 
 impl LocalPort {
@@ -394,6 +404,22 @@ mod tests {
 
     fn taken(port: u16) -> bool {
         std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err()
+    }
+
+    #[test]
+    fn a_port_is_in_use_when_either_loopback_address_is_listened_on() {
+        // Free: just picked and released.
+        let free = HeldPort::pick().expect("a free port").port();
+        assert!(!HeldPort::in_use(free));
+        // 127.0.0.1.
+        let v4 = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        assert!(HeldPort::in_use(v4.local_addr().unwrap().port()));
+        // [::1] alone: the engine cannot bind it either, so the form has to say so.
+        if let Ok(v6) = std::net::TcpListener::bind((Ipv6Addr::LOCALHOST, 0)) {
+            assert!(HeldPort::in_use(v6.local_addr().unwrap().port()));
+        }
+        // Nothing is asked about port 0.
+        assert!(!HeldPort::in_use(0));
     }
 
     #[tokio::test(flavor = "current_thread")]
