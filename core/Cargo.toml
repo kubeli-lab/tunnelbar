@@ -7,10 +7,19 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-base64 = "0.22"
+base64 = "0.23"
+futures = { version = "0.3.34", default-features = false, features = ["std"] }
+k8s-openapi = { version = "0.29.0", default-features = false, features = ["std", "earliest"] }
+kube = { version = "5.0.0", default-features = false, features = ["client", "runtime", "ws", "rustls-tls", "ring"] }
 libc = "0.2.191"
+# Two TLS providers are compiled in (kube's `ring` and rustls' default `aws-lc-rs`): rustls cannot
+# pick one by itself, so the engine thread says which it uses.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1"
 thiserror = "2.0.21"
+tokio = { version = "1.54.1", default-features = false, features = ["rt", "net", "io-util", "sync", "time", "macros"] }
+tokio-util = { version = "0.7.20", default-features = false }
 toml = "1.1.8"
+tracing = "0.1.44"
 ureq = { version = "3", features = ["json"] }

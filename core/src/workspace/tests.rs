@@ -1,5 +1,5 @@
 use super::*;
-use crate::spec::Remote;
+use crate::spec::{ClusterOrigin, Remote, Resource};
 use crate::testkit::{Seen, failure, fake_api, fake_bin, ok};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -307,4 +307,148 @@ fn a_tunnel_without_traffic_is_stopped_and_a_failed_stop_is_retried() {
         "tried again at once"
     );
     assert_eq!(f.ws.tunnels()[0].state, RunState::Idle);
+}
+
+/// A Managed Tunnel that serves a Service of a cluster, its local port not chosen yet.
+fn origin_draft() -> TunnelSpec {
+    TunnelSpec {
+        id: "new".into(),
+        name: "site".into(),
+        kind: Kind::Managed,
+        hostname: "site.example.com".into(),
+        allowed_mail: vec!["me@x.fr".into()],
+        origin: Some(ClusterOrigin {
+            context: "c".into(),
+            namespace: "web".into(),
+            resource: Resource::Service("site".into()),
+            port: 80,
+            local_port: 0,
+        }),
+        ..TunnelSpec::default()
+    }
+}
+
+/// The ingress service URLs the fake Cloudflare was sent, in order.
+fn ingress_urls(f: &Fixture) -> Vec<String> {
+    f.seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|s| s.method == "PUT" && s.path.ends_with("/configurations"))
+        .map(|s| {
+            let body: serde_json::Value = serde_json::from_str(&s.body).unwrap();
+            body["config"]["ingress"][0]["service"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect()
+}
+
+fn local_port(spec: &TunnelSpec) -> u16 {
+    spec.origin.as_ref().unwrap().local_port
+}
+
+#[test]
+fn a_managed_tunnel_serving_a_service_gets_its_local_port_at_save_and_cloudflare_the_local_url() {
+    let f = open("account_id = \"abc123\"\n", None, managed_api);
+    let saved = f.ws.save(Some("tok"), origin_draft()).unwrap().spec;
+    let port = local_port(&saved);
+    assert_ne!(port, 0, "chosen once, at save");
+    assert_eq!(saved.target, "");
+    assert_eq!(
+        ingress_urls(&f),
+        [format!("http://127.0.0.1:{port}")],
+        "Cloudflare is sent the local URL, not a Service address"
+    );
+    assert_eq!(f.saved("new"), saved);
+    assert_eq!(Config::load(&f.config_path()).unwrap().tunnels, [saved]);
+}
+
+#[test]
+fn an_edit_keeps_the_local_port_of_a_managed_tunnel_and_only_a_new_port_reaches_cloudflare() {
+    let f = open("account_id = \"abc123\"\n", None, managed_api);
+    let saved = f.ws.save(Some("tok"), origin_draft()).unwrap().spec;
+    let port = local_port(&saved);
+
+    // The form names no port: the Tunnel's own stays. Another Service behind it is not news to
+    // Cloudflare, which only keeps the URL.
+    let mut edit = origin_draft();
+    edit.origin.as_mut().unwrap().resource = Resource::Service("other".into());
+    edit.origin.as_mut().unwrap().port = 8080;
+    let edited = f.ws.save(Some("tok"), edit).unwrap().spec;
+    assert_eq!(local_port(&edited), port);
+    assert_eq!(
+        edited.origin.as_ref().unwrap().resource,
+        Resource::Service("other".into())
+    );
+    assert_eq!(
+        f.saved("new"),
+        edited,
+        "recorded though Cloudflare was not told"
+    );
+    assert_eq!(ingress_urls(&f).len(), 1);
+
+    // A port the user chose is a new URL.
+    let mut edit = edited.clone();
+    edit.origin.as_mut().unwrap().local_port = port.wrapping_add(1).max(1025);
+    let moved = f.ws.save(Some("tok"), edit.clone()).unwrap().spec;
+    assert_eq!(local_port(&moved), local_port(&edit));
+    assert_eq!(
+        ingress_urls(&f).last().unwrap(),
+        &format!("http://127.0.0.1:{}", local_port(&edit))
+    );
+}
+
+#[test]
+fn a_managed_tunnel_can_switch_from_a_url_to_a_service_and_back() {
+    let f = open(MANAGED, None, |_, _| ok("{}"));
+    let mut edit = f.saved("m1");
+    edit.target.clear();
+    edit.origin = origin_draft().origin;
+    let saved = f.ws.save(Some("tok"), edit).unwrap().spec;
+    let port = local_port(&saved);
+    assert_eq!(ingress_urls(&f), [format!("http://127.0.0.1:{port}")]);
+
+    let mut back = saved;
+    back.origin = None;
+    back.target = "http://localhost:9999".into();
+    f.ws.save(Some("tok"), back).unwrap();
+    assert_eq!(ingress_urls(&f).last().unwrap(), "http://localhost:9999");
+    assert_eq!(f.saved("m1").origin, None);
+}
+
+#[test]
+fn a_quick_tunnel_serving_a_service_saves_without_a_port_or_any_network() {
+    let f = open("", None, |_, _| panic!("no call expected"));
+    let mut draft = origin_draft();
+    draft.kind = Kind::Quick;
+    draft.hostname.clear();
+    draft.origin.as_mut().unwrap().local_port = 4242;
+    let saved = f.ws.save(None, draft).unwrap().spec;
+    assert_eq!(local_port(&saved), 0, "picked at each start");
+    assert!(f.calls().is_empty());
+}
+
+#[test]
+fn a_tunnel_with_a_url_and_a_service_is_refused_and_nothing_is_created() {
+    let f = open("account_id = \"abc123\"\n", None, |_, _| {
+        panic!("no call expected")
+    });
+    let mut both = origin_draft();
+    both.target = "http://localhost:3000".into();
+    assert!(matches!(
+        f.ws.save(Some("tok"), both),
+        Err(Error::Spec(SpecError::TargetAndOrigin))
+    ));
+    let mut in_cluster = origin_draft();
+    in_cluster.k8s = crate::spec::K8s {
+        context: "c".into(),
+        namespace: "web".into(),
+    };
+    assert!(matches!(
+        f.ws.save(Some("tok"), in_cluster),
+        Err(Error::Spec(SpecError::OriginInCluster))
+    ));
+    assert!(f.ws.tunnels().is_empty());
 }

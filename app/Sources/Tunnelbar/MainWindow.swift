@@ -132,7 +132,8 @@ struct MainWindow: View {
         guard !q.isEmpty else { return model.entries }
         return model.entries.filter { entry in
             let spec = entry.local?.spec
-            return [entry.name, spec?.hostname ?? "", spec?.target ?? ""].contains { $0.lowercased().contains(q) }
+            return [entry.name, spec?.hostname ?? "", spec?.target ?? "", spec?.forwardResourceName ?? "", spec?.origin?.resourceName ?? ""]
+                .contains { $0.lowercased().contains(q) }
         }
     }
 
@@ -275,11 +276,18 @@ private struct TunnelDetail: View {
             }
         }
         .confirmationDialog(L("row.deleteTitle", spec.name), isPresented: $confirmingDelete, titleVisibility: .visible) {
-            Button(L("row.deleteYes"), role: .destructive) { model.deleteRemoteBacked(spec) }
-            Button(L("row.forget")) { model.forget(spec.id) }
+            if spec.kind == .forward {
+                Button(L("row.deleteForwardYes"), role: .destructive) { model.forget(spec.id) }
+            } else {
+                Button(L("row.deleteYes"), role: .destructive) { model.deleteRemoteBacked(spec) }
+                Button(L("row.forget")) { model.forget(spec.id) }
+            }
             Button(L("form.cancel"), role: .cancel) {}
         } message: {
-            Text(deleteMessage)
+            switch spec.kind {
+            case .forward: Text(L("row.deleteConfirmForward"))
+            default: Text(deleteMessage)
+            }
         }
         .confirmationDialog(L("row.removeTitle", spec.name), isPresented: $confirmingRemove, titleVisibility: .visible) {
             Button(L("row.remove"), role: .destructive) { model.forget(spec.id) }
@@ -319,9 +327,62 @@ private struct TunnelDetail: View {
     }
 
     @ViewBuilder private var body_: some View {
+        if spec.kind == .forward { forwardBody } else { tunnelBody }
+    }
+
+    /// What a Forward shows: its state in words, what it reaches, where it listens, and when the
+    /// idle timeout switches it off. It is local only, and it has no log of its own.
+    @ViewBuilder private var forwardBody: some View {
+        Text(tunnel.subtitle).foregroundStyle(tunnel.subtitleColor).textSelection(.enabled)
+        NoteLabel(
+            text: spec.forwardResourceKind == .service
+                ? L("detail.forwardService", spec.forwardResourceName, String(spec.forwardRemotePort))
+                : L("detail.forwardPod", spec.forwardResourceName, String(spec.forwardRemotePort)),
+            systemImage: "shippingbox", tint: .secondary
+        ).textSelection(.enabled)
+        NoteLabel(text: L("detail.forwardCluster", spec.k8sNamespace, spec.k8sContext), systemImage: "server.rack", tint: .secondary)
+            .textSelection(.enabled)
+        if let address = tunnel.address {
+            HStack {
+                Text(address).font(.body.monospacedDigit()).textSelection(.enabled)
+                IconButton(title: L("row.copyUrl"), systemImage: "doc.on.doc") { model.copy(address) }
+            }
+        }
+        NoteLabel(text: L("detail.forwardLocalOnly"), systemImage: "lock.fill", tint: .green)
+        if let deadline = tunnel.forward?.idleDeadlineUnix {
+            IdleCountdown(deadline: deadline)
+        } else if tunnel.active {
+            NoteLabel(text: idleText, systemImage: "timer", tint: .secondary)
+        }
+        HStack {
+            Button(L("row.edit"), action: edit).disabled(tunnel.active || !model.coreReady)
+            Button(L("row.deleteMenu"), role: .destructive) { confirmingDelete = true }.disabled(tunnel.active)
+            if tunnel.active { Text(L("row.stopFirstForward")).font(.subheadline).foregroundStyle(.secondary) }
+        }
+    }
+
+    @ViewBuilder private var tunnelBody: some View {
         Text(pending?.text ?? tunnel.subtitle).foregroundStyle(pending == nil ? tunnel.subtitleColor : .secondary)
             .textSelection(.enabled)
         if spec.kind == .managed { AccessLine(spec: spec, edit: edit) }
+        if spec.kind == .quick {
+            if spec.allowedMail.isEmpty {
+                NoteLabel(text: L("access.quickPublic"), systemImage: "lock.open.fill", tint: .orange)
+            } else {
+                NoteLabel(text: L("access.quickProtected", spec.allowedMail.joined(separator: ", ")), systemImage: "lock.fill", tint: .green)
+                    .textSelection(.enabled)
+            }
+        }
+        if let origin = spec.origin {
+            NoteLabel(
+                text: L("detail.via", origin.context, origin.namespace, origin.resourceName, String(origin.port)),
+                systemImage: "shippingbox", tint: .secondary
+            ).textSelection(.enabled)
+            // The tunnel keeps running while the Forward reconnects: requests fail until it has.
+            if tunnel.state == .running, case .reconnecting(let reason)? = tunnel.originForward?.state {
+                NoteLabel(text: L("chain.reconnecting", reason.text), systemImage: "exclamationmark.triangle.fill", tint: .orange)
+            }
+        }
         if spec.inCluster {
             NoteLabel(
                 text: L("detail.inCluster", spec.k8sNamespace, spec.k8sContext.isEmpty ? L("form.contextCurrent") : spec.k8sContext),
@@ -357,6 +418,20 @@ private struct TunnelDetail: View {
             ClusterLogs(model: model, id: spec.id)
         } else {
             LogSection(model: model, lines: tunnel.logs)
+        }
+    }
+}
+
+/// How long a Forward without a connection has left before the idle timeout switches it off.
+private struct IdleCountdown: View {
+    let deadline: UInt64
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 15)) { context in
+            let seconds = Double(deadline) - context.date.timeIntervalSince1970
+            NoteLabel(
+                text: seconds < 60 ? L("detail.idleCountdownSoon") : L("detail.idleCountdown", String(Int((seconds / 60).rounded(.up)))),
+                systemImage: "timer", tint: .secondary)
         }
     }
 }

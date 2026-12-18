@@ -13,6 +13,11 @@ impl Workspace {
     pub fn save(&self, api_token: Option<&str>, draft: TunnelSpec) -> Result<Saved> {
         let existing = self.find(&draft.id).ok();
         let mut spec = draft.normalized();
+        // What a run was started with is not what an edit leaves behind: a Tunnel that serves a
+        // cluster Service stops before it is changed, and starts again when the user says so.
+        if spec.is_chained() || existing.as_ref().is_some_and(TunnelSpec::is_chained) {
+            self.stop_and_wait(&spec.id);
+        }
         match &existing {
             None => {
                 // What Cloudflare creates is not the caller's to say.
@@ -33,6 +38,7 @@ impl Workspace {
                 }
             }
         }
+        settle_local_port(&mut spec, existing.as_ref())?;
         match (existing, spec.kind) {
             (None, Kind::Managed) => self.create_managed(api_token, spec),
             (None, Kind::Named) => self.create_named(spec),
@@ -80,10 +86,14 @@ impl Workspace {
         spec.validate()?;
         let client = &self.env.client;
         let mut current = old;
-        if spec.target != current.target {
-            let auth = self.auth(api_token)?;
-            manage::update_service(client, &auth.token, &spec, &spec.target)?;
+        if spec.target != current.target || spec.origin != current.origin {
+            // Cloudflare only keeps the URL: another Service behind the same local port is ours.
+            if spec.target_url() != current.target_url() {
+                let auth = self.auth(api_token)?;
+                manage::update_service(client, &auth.token, &spec, &spec.target_url())?;
+            }
             current.target = spec.target.clone();
+            current.origin = spec.origin.clone();
             self.commit(current.clone())?;
         }
         if spec.allowed_mail != current.allowed_mail || spec.public != current.public {
@@ -147,4 +157,22 @@ impl Workspace {
             restart_needed: moved && running,
         })
     }
+}
+
+/// A Managed Tunnel that serves a cluster Service has its local port in the ingress Cloudflare
+/// keeps (`http://127.0.0.1:<port>`): it is chosen here, once, and every start uses it. An edit
+/// that does not name one keeps the Tunnel's own. Quick Tunnels pick theirs at each start.
+fn settle_local_port(spec: &mut TunnelSpec, old: Option<&TunnelSpec>) -> Result<()> {
+    let Some(origin) = spec.origin.as_mut().filter(|_| spec.kind == Kind::Managed) else {
+        return Ok(());
+    };
+    if origin.local_port == 0 {
+        origin.local_port = old
+            .and_then(|old| old.origin.as_ref())
+            .map(|old| old.local_port)
+            .filter(|port| *port != 0)
+            .or_else(crate::process::free_port)
+            .ok_or_else(|| Error::Invalid("no free local port".into()))?;
+    }
+    Ok(())
 }

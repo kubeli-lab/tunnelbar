@@ -1,5 +1,12 @@
 import SwiftUI
 
+/// What a Quick or Managed tunnel serves: something that answers on this Mac, or a Service of a
+/// cluster that TunnelBar reaches through a Forward of its own.
+private enum Served: Hashable {
+    case address
+    case service
+}
+
 /// Add or edit a saved Tunnel. Validation lives in the core: its message is shown as is.
 struct TunnelForm: View {
     let model: TunnelbarModel
@@ -24,6 +31,14 @@ struct TunnelForm: View {
     @State private var contexts: [String] = []
     @State private var namespaces: [String] = []
     @State private var clusterError: String?
+    @State private var forward = ForwardDraft()
+    @State private var serves = Served.address
+    /// The cluster side of a cluster origin. Its local port is the one a Managed tunnel keeps.
+    @State private var originDraft = ForwardDraft()
+    @State private var changingPort = false
+    @State private var savedPortBusy = false
+    /// The name was typed: it no longer follows the Service chosen.
+    @State private var nameTyped = false
     @State private var error: String?
     @State private var busy = false
     /// The id a new tunnel gets, fixed for the life of the form.
@@ -35,6 +50,18 @@ struct TunnelForm: View {
     /// An older Named tunnel the app did not create: only run by name.
     private var legacyNamed: Bool { kind == .named && editing != nil && !(editing?.drivenNamed ?? false) }
     private var managedReady: Bool { model.credentialsReady }
+    private var isForward: Bool { kind == .forward }
+    /// Only a Quick or a Managed tunnel can serve a cluster Service.
+    private var usesService: Bool { (kind == .quick || kind == .managed) && serves == .service }
+    /// `cloudflared` in a cluster and a cluster origin exclude each other.
+    private var runsInCluster: Bool { kind == .managed && inCluster && !usesService }
+    /// A Managed tunnel keeps the port the core chose when it was saved.
+    private var savedPort: UInt16 { editing?.origin?.localPort ?? 0 }
+    /// What the user typed over the saved port is not a port.
+    private var badPort: Bool {
+        let typed = originDraft.localPort.trimmingCharacters(in: .whitespaces)
+        return kind == .managed && usesService && changingPort && !typed.isEmpty && originDraft.stored == 0
+    }
 
     // MARK: Validation (what the core would refuse anyway, said before the round trip)
 
@@ -45,13 +72,27 @@ struct TunnelForm: View {
     /// The spec as typed, untrimmed: the core normalizes it and says what is missing.
     private var draft: SpecView {
         SpecView(
-            id: editing?.id ?? newId, name: name, kind: kind, target: target,
-            allowedMail: mails.split(separator: ",").map(String.init), hostname: hostname,
+            id: editing?.id ?? newId, name: name, kind: kind, target: isForward || usesService ? "" : target,
+            allowedMail: isForward ? [] : mails.split(separator: ",").map(String.init), hostname: isForward ? "" : hostname,
             accountId: editing?.accountId ?? "", tunnelId: editing?.tunnelId ?? "", zoneId: editing?.zoneId ?? "",
             dnsRecordId: editing?.dnsRecordId ?? "", accessAppId: editing?.accessAppId ?? "",
-            public: isPublic,
-            k8sContext: inCluster ? context : "", k8sNamespace: inCluster ? namespace : "",
+            public: !isForward && isPublic,
+            k8sContext: isForward ? forward.context : runsInCluster ? context : "",
+            k8sNamespace: isForward ? forward.namespace : runsInCluster ? namespace : "",
+            forwardResourceKind: isForward ? forward.kind : .service,
+            forwardResourceName: isForward ? forward.name : "",
+            forwardRemotePort: isForward ? forward.remote : 0, forwardLocalPort: isForward ? forward.local : 0,
+            origin: origin,
             configPath: editing?.configPath ?? "", idleMinutes: idleChoice)
+    }
+
+    /// The Service chosen. A Managed tunnel sends back the port the core saved; a Quick tunnel never
+    /// has one, and the core picks it at each start.
+    private var origin: ClusterOriginView? {
+        guard usesService else { return nil }
+        return ClusterOriginView(
+            context: originDraft.context, namespace: originDraft.namespace, resourceKind: originDraft.kind,
+            resourceName: originDraft.name, port: originDraft.remote, localPort: kind == .managed ? originDraft.stored : 0)
     }
 
     /// The first thing that stops the form from being saved, in words; nil when it can be.
@@ -59,27 +100,47 @@ struct TunnelForm: View {
     private var problem: String? {
         switch specProblem(spec: draft, creating: editing == nil) {
         case .name: return L("form.invalid.name")
-        case .target: return L("form.invalid.target")
+        case .target:
+            return isForward ? L("form.invalid.forwardTarget") : usesService ? L("form.invalid.originTarget") : L("form.invalid.target")
+        case .context: return L("form.invalid.context")
+        case .namespace: return L("form.invalid.namespace")
+        case .port: return L("form.invalid.port")
         case .hostname: return L("form.invalid.hostname")
         case .mails: return L("form.invalid.mails")
         case nil: break
         }
-        if kind == .managed && inCluster && namespace.isEmpty { return L("form.invalid.namespace") }
+        if runsInCluster && namespace.isEmpty { return L("form.invalid.namespace") }
+        if badPort { return L("form.invalid.port") }
         return nil
     }
 
     /// Something was typed or changed: leaving would lose it.
     private var isDirty: Bool {
-        guard let editing else { return !(trimmedName.isEmpty && trimmedTarget.isEmpty && trimmedHostname.isEmpty && mails.isEmpty) }
+        if isForward {
+            // The context and namespace are filled in by themselves: only a choice of the user counts.
+            guard let editing else { return !(trimmedName.isEmpty && forward.name.isEmpty && forward.remotePort.isEmpty && forward.localPort.isEmpty) }
+            return trimmedName != editing.name || forward != ForwardDraft(editing) || idleChoice != editing.idleMinutes
+        }
+        guard let editing else {
+            return !(trimmedName.isEmpty && trimmedTarget.isEmpty && trimmedHostname.isEmpty && mails.isEmpty && originDraft.name.isEmpty)
+        }
         return trimmedName != editing.name || trimmedTarget != editing.target || trimmedHostname != editing.hostname
+            || originChanged(from: editing)
             || mails.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                 != editing.allowedMail
             || isPublic != editing.public || idleChoice != editing.idleMinutes
     }
 
+    /// Another Service, another port, or a URL instead of the Service (or the other way round).
+    private func originChanged(from editing: SpecView) -> Bool {
+        guard usesService else { return editing.origin != nil }
+        guard let saved = editing.origin else { return true }
+        return originDraft != ForwardDraft(origin: saved)
+    }
+
     private var canSave: Bool {
         if busy || !model.coreReady || problem != nil { return false }
-        if kind == .managed && (!managedReady || (inCluster && !model.kubectlInstalled)) { return false }
+        if kind == .managed && (!managedReady || (runsInCluster && !model.kubectlInstalled)) { return false }
         if kind == .named && !model.cli.installed && !legacyNamed { return false }
         return true
     }
@@ -89,19 +150,21 @@ struct TunnelForm: View {
     var body: some View {
         Form {
             Section {
-                Text(editing == nil ? L("form.titleNew") : L("form.titleEdit")).font(.headline)
+                Text(title).font(.headline)
                 if editing == nil {
                     Picker(L("form.kind"), selection: $kind) {
                         Text(L("kind.managed")).tag(KindView.managed)
                         Text(L("kind.quick")).tag(KindView.quick)
+                        Text(L("kind.forward")).tag(KindView.forward)
                     }
                     .pickerStyle(.segmented)
                     Text(kindHelp).font(.subheadline).foregroundStyle(.secondary)
                 }
             }
-            if editing == nil { detectedList }
+            if editing == nil && !isForward { detectedList }
             Section {
-                TextField(L("form.name"), text: $name, prompt: Text(L("form.name.prompt"))).disabled(lockedIdentity)
+                TextField(L("form.name"), text: typedName, prompt: Text(isForward ? L("form.name.promptForward") : L("form.name.prompt")))
+                    .disabled(lockedIdentity)
                 fields
             }
             Section { idlePicker }
@@ -121,14 +184,48 @@ struct TunnelForm: View {
             inCluster = editing.inCluster
             context = editing.k8sContext
             namespace = editing.k8sNamespace
+            forward = ForwardDraft(editing)
+            if let saved = editing.origin {
+                serves = .service
+                originDraft = ForwardDraft(origin: saved)
+                // The tunnel failed on its port: the field is open, to choose another one.
+                changingPort = model.tunnels.first { $0.spec.id == editing.id }?.originPortTaken ?? false
+            }
+            nameTyped = true
+        }
+        // The name follows the Service chosen until it is typed.
+        .onChange(of: forward.name) { _, value in
+            if isForward && !nameTyped { name = value }
+        }
+        .onChange(of: originDraft.name) { _, value in
+            if usesService && !nameTyped { name = value }
         }
         .task { if editing == nil { await model.detect() } }
-        .task(id: inCluster) { if inCluster { await loadContexts() } }
-        .task(id: context) { if inCluster { await loadNamespaces() } }
+        .task(id: runsInCluster) { if runsInCluster { await loadContexts() } }
+        .task(id: context) { if runsInCluster { await loadNamespaces() } }
         .confirmationDialog(L("form.dirty.title"), isPresented: $askDiscard, titleVisibility: .visible) {
             Button(L("form.dirty.discard"), role: .destructive) { done(nil) }
             Button(L("form.dirty.keep"), role: .cancel) {}
         }
+    }
+
+    private var title: String {
+        switch (editing == nil, isForward) {
+        case (true, false): L("form.titleNew")
+        case (false, false): L("form.titleEdit")
+        case (true, true): L("form.titleNewForward")
+        case (false, true): L("form.titleEditForward")
+        }
+    }
+
+    private var saveTitle: String {
+        if editing != nil { return L("form.save") }
+        return isForward ? L("form.createForward") : L("form.create")
+    }
+
+    /// The name field, remembering that it was typed.
+    private var typedName: Binding<String> {
+        Binding(get: { name }, set: { name = $0; nameTyped = true })
     }
 
     private var kindHelp: String {
@@ -136,6 +233,7 @@ struct TunnelForm: View {
         case .managed: L("form.kindHelp.managed")
         case .named: ""
         case .quick: L("form.kindHelp.quick")
+        case .forward: L("form.kindHelp.forward")
         }
     }
 
@@ -143,16 +241,23 @@ struct TunnelForm: View {
         switch kind {
         case .managed:
             TextField(L("form.hostname"), text: $hostname, prompt: Text(L("form.hostname.prompt"))).disabled(lockedIdentity)
-            Picker(L("form.runsWhere"), selection: $inCluster) {
-                Text(L("form.runsMac")).tag(false)
-                Text(L("form.runsCluster")).tag(true)
+            servesPicker
+            if usesService {
+                serviceFields
+                NoteLabel(text: L("form.origin.noCluster"), systemImage: "info.circle", tint: .secondary)
+                savedPortField
+            } else {
+                Picker(L("form.runsWhere"), selection: $inCluster) {
+                    Text(L("form.runsMac")).tag(false)
+                    Text(L("form.runsCluster")).tag(true)
+                }
+                .pickerStyle(.segmented).disabled(lockedIdentity)
+                if inCluster { clusterFields }
+                TextField(
+                    inCluster ? L("form.targetCluster") : L("form.targetQuick"), text: $target,
+                    prompt: Text(inCluster ? L("form.targetCluster.prompt") : L("form.targetQuick.prompt")))
+                if inCluster { Text(L("form.clusterHelp")).font(.subheadline).foregroundStyle(.secondary) }
             }
-            .pickerStyle(.segmented).disabled(lockedIdentity)
-            if inCluster { clusterFields }
-            TextField(
-                inCluster ? L("form.targetCluster") : L("form.targetQuick"), text: $target,
-                prompt: Text(inCluster ? L("form.targetCluster.prompt") : L("form.targetQuick.prompt")))
-            if inCluster { Text(L("form.clusterHelp")).font(.subheadline).foregroundStyle(.secondary) }
             TextField(L("form.accessMails"), text: $mails, prompt: Text(L("form.accessMails.prompt"))).disabled(isPublic)
             Toggle(L("form.public"), isOn: $isPublic)
             if isPublic {
@@ -165,7 +270,16 @@ struct TunnelForm: View {
                 Button(L("form.openSettings"), action: openSettings)
             }
         case .quick:
-            TextField(L("form.targetQuick"), text: $target, prompt: Text(L("form.targetQuick.prompt")))
+            // Without e-mails the address is open to anyone who has it.
+            if mails.split(separator: ",").allSatisfy({ $0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+                NoteLabel(text: L("form.quickWarning"), systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .red)
+            }
+            servesPicker
+            if usesService {
+                serviceFields
+            } else {
+                TextField(L("form.targetQuick"), text: $target, prompt: Text(L("form.targetQuick.prompt")))
+            }
             TextField(L("form.mails"), text: $mails, prompt: Text(L("form.accessMails.prompt")))
             Text(L("form.mailsHelp")).font(.subheadline).foregroundStyle(.secondary)
         case .named where legacyNamed:
@@ -178,6 +292,48 @@ struct TunnelForm: View {
             if !model.cli.installed {
                 NoteLabel(text: L("form.drivenNeedsCloudflared"), systemImage: "exclamationmark.triangle.fill", tint: .red, textColor: .primary)
                 Button(L("form.openSettings"), action: openSettings)
+            }
+        case .forward:
+            ForwardFields(model: model, draft: $forward, sharedWith: model.forwardSharing(port: forward.local, except: editing?.id))
+        }
+    }
+
+    /// Where the tunnel sends what it receives: a local address, or a Service of a cluster.
+    private var servesPicker: some View {
+        Picker(L("form.origin"), selection: $serves) {
+            Text(L("form.origin.address")).tag(Served.address)
+            Text(L("form.origin.service")).tag(Served.service)
+        }
+        .pickerStyle(.segmented)
+    }
+
+    /// The cluster pickers of the Forward form, without the local port: the core picks it.
+    @ViewBuilder private var serviceFields: some View {
+        ForwardFields(model: model, draft: $originDraft, sharedWith: nil, asksLocalPort: false)
+        Text(L("form.origin.help")).font(.subheadline).foregroundStyle(.secondary)
+    }
+
+    /// A Managed tunnel keeps one port on this Mac: Cloudflare stores the address that points to it.
+    /// It is never asked for when the tunnel is created.
+    @ViewBuilder private var savedPortField: some View {
+        if kind == .managed && savedPort != 0 {
+            LabeledContent(L("form.origin.localPort")) {
+                if changingPort {
+                    TextField("", text: $originDraft.localPort, prompt: Text(L("form.origin.portAuto")))
+                        .labelsHidden().multilineTextAlignment(.trailing).frame(width: 90)
+                } else {
+                    HStack(spacing: 8) {
+                        Text(originDraft.localPort).monospacedDigit().foregroundStyle(.secondary).textSelection(.enabled)
+                        Button(L("form.origin.changePort")) { changingPort = true }.controlSize(.small)
+                    }
+                }
+            }
+            .probingPort(originDraft.stored, busy: $savedPortBusy)
+            if savedPortBusy {
+                NoteLabel(
+                    text: L("form.origin.portBusy", String(originDraft.stored)), systemImage: "exclamationmark.triangle.fill", tint: .orange)
+            } else {
+                Text(L("form.origin.portHelp")).font(.subheadline).foregroundStyle(.secondary)
             }
         }
     }
@@ -196,12 +352,13 @@ struct TunnelForm: View {
             HStack {
                 if busy {
                     ProgressView().controlSize(.small)
-                    Text(editing == nil && kind == .managed ? L("form.creating") : L("form.saving")).font(.subheadline).foregroundStyle(.secondary)
+                    Text(editing == nil && kind == .managed ? L("form.creating") : L("form.saving")).font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button(L("form.cancel")) { isDirty ? (askDiscard = true) : done(nil) }
                     .keyboardShortcut(.cancelAction).disabled(busy)
-                Button(editing == nil ? L("form.create") : L("form.save"), action: save)
+                Button(saveTitle, action: save)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canSave)
             }
@@ -331,6 +488,7 @@ struct TunnelForm: View {
 
     private func fill(_ found: ServiceView) {
         kind = .managed
+        serves = .address
         name = found.name
         hostname = found.hostname
         target = found.target

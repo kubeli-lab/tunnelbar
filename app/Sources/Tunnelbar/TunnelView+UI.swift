@@ -2,7 +2,23 @@ import SwiftUI
 
 /// What the panel row and the window detail both show for a Tunnel.
 extension TunnelView {
-    var active: Bool { state == .running || state == .starting }
+    /// Switched on. A Forward in Error still is: the engine stops retrying, and only switching it
+    /// off and on again starts it over.
+    var active: Bool {
+        if let forward {
+            if case .inactive = forward.state { return false }
+            return true
+        }
+        return state == .running || state == .starting
+    }
+
+    /// A chained tunnel whose Forward found its local port taken.
+    var originPortTaken: Bool {
+        if case .error(.portInUse)? = originForward?.state { true } else { false }
+    }
+
+    /// What the copy button puts on the clipboard: the public address, or a Forward's local one.
+    var address: String? { forward?.localAddress ?? url }
 
     var color: Color {
         switch state {
@@ -15,25 +31,75 @@ extension TunnelView {
 
     /// The state in words, then what it is about: never the color alone.
     var subtitle: String {
+        if let forward { return forward.state.line(idle: L("state.line", L("state.idle"), target)) }
+        if let line = chainLine { return line }
         switch state {
         case .failed(let detail): return L("state.failedDetail", detail)
         case .starting: return L("state.starting")
-        case .running: return L("state.line", L("state.running"), url ?? spec.target)
+        case .running: return L("state.line", L("state.running"), url ?? served)
         case .idle: return L("state.line", L("state.idle"), target)
         }
     }
 
+    /// `context/namespace/Service` of a tunnel that serves a cluster Service, else the URL it serves.
+    private var served: String {
+        spec.origin.map { "\($0.context)/\($0.namespace)/\($0.resourceName)" } ?? spec.target
+    }
+
     private var target: String {
         switch spec.kind {
-        case .quick: return L("kind.quickTarget", spec.target)
+        case .quick: return L("kind.quickTarget", served)
         case .named where spec.drivenNamed: return L("kind.managedTarget", spec.hostname, spec.target)
         case .named: return L("kind.namedTarget", spec.target)
-        case .managed: return L("kind.managedTarget", spec.hostname, spec.target)
+        case .managed: return L("kind.managedTarget", spec.hostname, served)
+        case .forward: return "\(spec.forwardResourceName):\(spec.forwardRemotePort)"
         }
     }
 
+    /// A tunnel that serves a cluster Service starts in two steps, and fails in one of them: the
+    /// hidden Forward connects to the cluster, then `cloudflared` starts. `nil` when the state
+    /// says nothing more than any tunnel's does.
+    private var chainLine: String? {
+        guard spec.origin != nil else { return nil }
+        switch state {
+        case .starting:
+            switch originForward?.state {
+            case .connected?: return L("chain.starting")
+            case .reconnecting(let reason)?: return L("chain.retrying", reason.text)
+            default: return L("chain.connecting")
+            }
+        case .failed:
+            switch originForward?.state {
+            case .error(.portInUse(let port))?:
+                // Managed: the port is kept, so the user changes it. Quick: a new one is picked at each start.
+                let why = spec.kind == .managed ? L("chain.portManaged", String(port)) : L("chain.portQuick", String(port))
+                return L("state.failedDetail", why)
+            case .error(let reason)?: return L("state.failedDetail", L("chain.noCluster", reason.text))
+            case .reconnecting(let reason)?: return L("state.failedDetail", L("chain.timeout", reason.text))
+            default: return nil
+            }
+        case .idle, .running: return nil
+        }
+    }
+
+    /// Lines the row gives to the state: a Forward or a chained tunnel says more than "Running".
+    var rowLines: Int { forward != nil ? 2 : chainLine != nil ? 3 : 1 }
+
     var subtitleColor: Color {
         if case .failed = state { .primary } else { .secondary }
+    }
+}
+
+extension ForwardStateView {
+    /// The state in words; `idle` is the line of a Forward that is switched off.
+    func line(idle: String) -> String {
+        switch self {
+        case .inactive: idle
+        case .starting: L("state.starting")
+        case .connected(let pod): L("forward.connected", pod)
+        case .reconnecting(let reason): L("forward.reconnecting", reason.text)
+        case .error(let reason): L("forward.error", reason.text)
+        }
     }
 }
 
@@ -62,10 +128,14 @@ struct Place {
 func places(local: TunnelView?, cloud: RemoteTunnelView?) -> [Place] {
     var found: [Place] = []
     if let local {
-        found.append(
-            local.spec.inCluster
-                ? Place(symbol: "shippingbox", color: local.color, text: L("badge.cluster"))
-                : Place(symbol: "laptopcomputer", color: local.color, text: L("badge.local")))
+        if local.spec.kind == .forward {
+            found.append(Place(symbol: "cable.connector", color: local.color, text: L("badge.forward")))
+        } else {
+            found.append(
+                local.spec.inCluster
+                    ? Place(symbol: "shippingbox", color: local.color, text: L("badge.cluster"))
+                    : Place(symbol: "laptopcomputer", color: local.color, text: L("badge.local")))
+        }
     }
     if cloud != nil || (local?.spec.remoteBacked ?? false) {
         // A stopped tunnel is "down" for Cloudflare: that is normal, not an alarm.
@@ -90,8 +160,19 @@ struct LocationBadges: View {
                 Image(systemName: place.symbol).foregroundStyle(place.color)
                     .help(place.text).accessibilityLabel(place.text)
             }
+            if local?.spec.kind == .forward { LocalOnlyTag() }
         }
         .font(.subheadline)
+    }
+}
+
+/// A Forward is not a public address: it only answers on this Mac.
+struct LocalOnlyTag: View {
+    var body: some View {
+        Text(L("forward.localOnly")).font(.caption2).foregroundStyle(.secondary)
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .background(.quaternary, in: Capsule())
+            .help(L("badge.forward"))
     }
 }
 
@@ -246,7 +327,9 @@ extension TunnelEntry {
 
     /// What VoiceOver reads for the whole row.
     var spokenLabel: String {
-        ([L("a11y.row", name, stateLine)] + places(local: local, cloud: cloud).map(\.text)).joined(separator: ", ")
+        var parts = [L("a11y.row", name, stateLine)] + places(local: local, cloud: cloud).map(\.text)
+        if local?.forward != nil { parts.append(L("forward.localOnly")) }
+        return parts.joined(separator: ", ")
     }
 }
 
@@ -264,7 +347,10 @@ struct EntryRow: View {
                 }
                 Text(entry.stateLine).font(.subheadline)
                     .foregroundStyle(entry.local?.subtitleColor ?? .secondary)
-                    .lineLimit(1).truncationMode(.middle)
+                    .lineLimit(entry.local?.rowLines ?? 1).truncationMode(.middle)
+                if let address = entry.local?.forward?.localAddress {
+                    Text(address).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
         }
         .help(entry.name + "\n" + entry.stateLine)

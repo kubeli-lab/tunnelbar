@@ -1,0 +1,64 @@
+# A Kubeport configuration as the app writes it, with one entry of each kind of case.
+kubeconfig = "/Users/someone/.kube/work-config"
+idle_timeout = 60
+
+[[forward]]
+name = "pg-staging"
+context = "staging"
+namespace = "db"
+service = "postgres"
+remote_port = 5432
+
+[[forward]]
+name = "pg-prod"
+context = "prod"
+namespace = "db"
+service = "postgres"
+remote_port = 5432
+idle_timeout = "never"
+
+[[forward]]
+name = "redis-0"
+context = "prod"
+namespace = "cache"
+pod = "redis-0"
+remote_port = 6379
+local_port = 16379
+idle_timeout = 90
+
+[[forward]]
+name = "api"
+context = "staging"
+namespace = "web"
+service = "api"
+remote_port = 8080
+local_port = 18080
+
+[[forward]]
+name = "no-context"
+context = ""
+namespace = "db"
+service = "postgres"
+remote_port = 5432
+
+[[forward]]
+name = "both"
+context = "staging"
+namespace = "db"
+service = "postgres"
+pod = "postgres-0"
+remote_port = 5432
+
+[[forward]]
+name = "bad-namespace"
+context = "staging"
+namespace = "Not A Namespace"
+service = "postgres"
+remote_port = 5432
+
+[[forward]]
+name = "zero-port"
+context = "staging"
+namespace = "db"
+service = "postgres"
+remote_port = 0

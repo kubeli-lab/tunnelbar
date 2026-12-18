@@ -86,6 +86,8 @@ mod tests {
             state,
             url: None,
             logs: Vec::new(),
+            forward: None,
+            origin_forward: None,
             idle_minutes: 30,
         }
     }
@@ -131,5 +133,19 @@ mod tests {
         assert!(!entries[0].runs_here && entries[0].is_live);
         assert!(entries[1].runs_here && entries[1].is_live);
         assert!(!entries[2].runs_here && !entries[2].is_live);
+    }
+
+    #[test]
+    fn a_forward_has_no_cloud_twin_and_is_live_while_it_runs() {
+        let tunnels = [
+            local("f", Kind::Forward, "", "", RunState::Running),
+            local("g", Kind::Forward, "", "", RunState::Idle),
+        ];
+        let clouds = [cloud("t-1", "", Health::Healthy)];
+        let entries = merge(&tunnels, &clouds);
+        assert_eq!(entries[0].cloud, None);
+        assert!(entries[0].runs_here && entries[0].is_live);
+        assert!(!entries[1].is_live);
+        assert_eq!(entries[2].id, "cloud-t-1");
     }
 }

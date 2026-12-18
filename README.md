@@ -27,23 +27,33 @@
 
 TunnelBar puts every tunnel you use behind one switch in the menu bar. It creates the tunnel in your Cloudflare
 account, adds the DNS record, puts Cloudflare Access in front of it, runs `cloudflared`, and stops the tunnel
-when nobody uses it any more.
+when nobody uses it any more. It also opens ports on your Mac that reach a Kubernetes Service, without publishing
+anything.
 
 ## Features
 
 - **Domain tunnels.** Created in your Cloudflare account through the API, with a DNS record for the hostname
   you choose and a Cloudflare Access application in front of it. A tunnel without Access protection does not
   start unless you mark it public on purpose.
-- **Quick tunnels.** A throwaway `trycloudflare.com` address, no account needed, optionally limited to the
-  e-mails you allow.
+- **Quick tunnels.** A throwaway `trycloudflare.com` address, no account needed. Without allowed e-mails,
+  anyone who has the address can open the service, and the app warns you; with e-mails, visitors need a
+  one-time code.
 - **Existing `cloudflared` login.** If this Mac is already logged in with `cloudflared tunnel login`, TunnelBar
   uses that certificate while no API token is saved. The settings show it and can log it out.
 - **Menu bar panel and window.** Every saved tunnel with an on/off switch, the running ones first, and a count
   next to the icon. The window shows the health Cloudflare reports, the routes and the logs.
-- **Idle timeout.** A tunnel with no traffic stops after 30 minutes by default; set it globally or per tunnel.
+- **Idle timeout.** A tunnel with no traffic, or a Forward with no open connection, stops after 30 minutes by
+  default; set it globally or per entry.
 - **Kubernetes.** A domain tunnel can run as a `cloudflared` Deployment in a namespace, through `kubectl`.
-- **Discovery.** The form lists the Docker containers, Compose services and Kubernetes Services it finds. One
-  click fills the name, the subdomain and the address.
+- **Forwards.** A port on this Mac, on `127.0.0.1` only and for your account only, that reaches a Service or a
+  Pod of a Kubernetes cluster. It follows the Service: when a pod stops, new connections go to another Ready pod.
+  Nothing is published, and neither a Cloudflare token nor `kubectl` is needed.
+- **Import from Kubeport.** TunnelBar can import the Forwards of an existing Kubeport configuration, once at
+  first launch and on demand from the settings. The Kubeport file is only read.
+- **Publish a cluster Service.** A Domain or Quick tunnel can serve a Service or a Pod of a Kubernetes cluster:
+  TunnelBar starts a Forward to it, then `cloudflared` on this Mac, and stops them together.
+- **Discovery.** The form of a Domain or Quick tunnel lists the Docker containers, Compose services and
+  Kubernetes Services it finds. One click fills the name, the subdomain and the address.
 - **`cloudflared` included on demand.** Downloaded from the official release and verified against its checksum
   when it is not installed.
 - **English and French.**
@@ -82,12 +92,15 @@ flowchart LR
   core --> cf["cloudflared<br/>(subprocess)"]
   core --> api["Cloudflare API"]
   core --> kube["kubectl"]
+  core --> k8s["Kubernetes API<br/>(Forwards)"]
 ```
 
 A menu bar tool opened many times a day has to open instantly and stay small, so the interface is SwiftUI and
-all the logic is in a Rust core with no async runtime. The app asks the core `Workspace` to save, start, stop or
-delete a tunnel and shows what it answers; the bridge only translates. `cloudflared` runs as a subprocess, the
-supported way to run tunnels. The reasons are in [`docs/adr/`](docs/adr/0001-reuse-kubeport-architecture.md).
+all the logic is in a Rust core. The core is synchronous, except the Forward engine: it runs on one thread with its
+own async runtime, started with the first Forward. The app asks the core `Workspace` to save, start, stop or
+delete a tunnel or a Forward and shows what it answers; the bridge only translates. `cloudflared` runs as a
+subprocess, the supported way to run tunnels. `kubectl` manages the `cloudflared` Deployment of a tunnel that runs in a cluster; a Forward
+reaches the cluster through the Kubernetes API, with no `kubectl`.
 
 ## Security
 
@@ -96,8 +109,10 @@ supported way to run tunnels. The reasons are in [`docs/adr/`](docs/adr/0001-reu
 - Each tunnel runs with its own run token, passed through the `TUNNEL_TOKEN` environment variable or, in a
   cluster, through standard input into a Secret. Never on a command line.
 - Saved tunnels are validated before they reach the `cloudflared` command line: no value starting with `-`,
-  `http(s)://` targets for Quick tunnels.
-- A Quick tunnel without an allowed email is open to anyone who has the address.
+  `http(s)://` targets for Quick and Domain tunnels.
+- A Forward listens on `127.0.0.1` and accepts only connections from processes of your own account.
+- A Quick tunnel without an allowed e-mail is open to anyone who has the address, and has no Cloudflare Access.
+  The app warns you in the form and in the window. With e-mails, visitors need a one-time code.
 
 Found a vulnerability? Please report it privately, as described in [SECURITY.md](SECURITY.md).
 
@@ -107,7 +122,7 @@ You need a Mac, the stable Rust toolchain and Xcode 16 or later.
 
 ```sh
 scripts/build-app.sh          # dist/TunnelBar.app, ad hoc signed
-cargo test --locked           # the core: fake cloudflared scripts and HTTP servers, no network
+cargo test --locked           # the core: fake cloudflared and kubectl scripts, fake HTTP servers, no network
 ```
 
 The configuration is `~/Library/Application Support/Tunnelbar/config.toml`; set `TUNNELBAR_CONFIG` to use

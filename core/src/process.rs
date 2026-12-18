@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use crate::spec::{Kind, TunnelSpec};
+use crate::spec::{Kind, SpecError, TunnelSpec};
 
 const LOG_LINES: usize = 200;
 /// SIGTERM first; SIGKILL if the process is still there after this long.
@@ -56,7 +56,7 @@ pub enum ProcessError {
 }
 
 /// A free port on the loopback interface (there is a short window before `cloudflared` takes it).
-fn free_port() -> Option<u16> {
+pub(crate) fn free_port() -> Option<u16> {
     std::net::TcpListener::bind("127.0.0.1:0")
         .ok()?
         .local_addr()
@@ -139,6 +139,11 @@ impl Supervisor {
         self.bin = bin;
     }
 
+    /// There is a `cloudflared` to start: a start would not fail with `NotInstalled`.
+    pub fn installed(&self) -> bool {
+        self.bin.is_file()
+    }
+
     pub fn start(&self, spec: &TunnelSpec) -> Result<(), ProcessError> {
         self.start_with_env(spec, &[])
     }
@@ -151,6 +156,9 @@ impl Supervisor {
         env: &[(&str, &str)],
     ) -> Result<(), ProcessError> {
         spec.validate()?;
+        if spec.kind == Kind::Forward {
+            return Err(SpecError::ForwardIsNotAProcess.into());
+        }
         if !self.bin.is_file() {
             return Err(ProcessError::NotInstalled);
         }
@@ -210,7 +218,7 @@ impl Supervisor {
                                 e.state = State::Running;
                             }
                         }
-                        Kind::Named | Kind::Managed => {
+                        Kind::Named | Kind::Managed | Kind::Forward => {
                             if registered(&line) {
                                 e.state = State::Running;
                             }

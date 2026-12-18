@@ -14,21 +14,21 @@
       permsProgress: (n, total) => `${n} of ${total} permissions set`,
       permsAll: "All set. Create the token.",
       table: "Table",
+      menus: ["Finder", "File", "Edit", "View"], clock: "9:41",
       panelTitle: "TunnelBar", panelRunning: (n) => (n === 1 ? "1 tunnel running" : `${n} tunnels running`),
       panelHint: "Try it: flip a switch. This is a demo.",
       demoLabel: "Demo of the menu bar panel",
-      toggle: (name) => `Run ${name}`,
-      stopped: "Stopped", running: "Running", runningQuick: "Running · temporary address",
-      runningPublic: "Running · public on purpose",
-      idleNote: (m) => `stops after ${m} min without traffic`,
-      refused: "Not started: nothing protects this address.",
-      protectIt: "Protect it", makePublic: "Make it public",
-      protectedNow: "Protected: only you@example.com gets in.",
-      idleStopped: "Stopped: no traffic for 30 minutes.",
+      stopped: "Stopped", running: "Running", starting: "Starting…",
+      connected: (pod) => `Connected to ${pod}`,
+      quickTarget: (target) => `Quick Tunnel to ${target}`,
+      localOnly: "Local only", start: "Start", stop: "Stop",
+      copyAddress: "Copy address", addressCopied: "Address copied.", dismiss: "Dismiss message", refresh: "Refresh",
+      openWindow: "Open the window", settings: "Settings", quit: "Quit", quitStop: "Quit and stop tunnels",
+      notProtected: "This tunnel has nothing in front of it. Edit it to give the emails allowed in, or mark it public.",
+      idleStopped: (names) => `Stopped for lack of traffic: ${names}`,
       wait: "Let 30 minutes pass with no traffic", reset: "Reset the demo",
-      kindQuick: "quick", kindDomain: "domain", noProtection: "no protection",
       flowLabel: "Demo of a visit to a protected tunnel",
-      flowProtection: "Access protection", flowOn: "On", flowOff: "Off (public on purpose)",
+      flowPublic: "Public: no Cloudflare Access in front", flowSending: "Sending…", flowIdle: "The result appears here.",
       flowVisitor: "Visitor", flowAllowed: "alice@example.com (allowed)", flowDenied: "mallory@example.com (not allowed)",
       flowSend: "Send a visit",
       nodes: ["Visitor", "Cloudflare", "Tunnel", "Your service"],
@@ -53,21 +53,21 @@
       permsProgress: (n, total) => `${n} permissions sur ${total} réglées`,
       permsAll: "Tout est réglé. Créez le jeton.",
       table: "Tableau",
+      menus: ["Finder", "Fichier", "Édition", "Présentation"], clock: "9:41",
       panelTitle: "TunnelBar", panelRunning: (n) => (n === 1 ? "1 tunnel en cours" : `${n} tunnels en cours`),
       panelHint: "Essayez : basculez un interrupteur. C'est une démo.",
       demoLabel: "Démo du panneau de la barre de menus",
-      toggle: (name) => `Lancer ${name}`,
-      stopped: "Arrêté", running: "En cours", runningQuick: "En cours · adresse temporaire",
-      runningPublic: "En cours · public volontairement",
-      idleNote: (m) => `s'arrête après ${m} min sans trafic`,
-      refused: "Non démarré : rien ne protège cette adresse.",
-      protectIt: "La protéger", makePublic: "La rendre publique",
-      protectedNow: "Protégée : seul vous@example.com entre.",
-      idleStopped: "Arrêté : aucun trafic depuis 30 minutes.",
+      stopped: "Arrêté", running: "En cours", starting: "Démarrage…",
+      connected: (pod) => `Connecté à ${pod}`,
+      quickTarget: (target) => `Tunnel rapide vers ${target}`,
+      localOnly: "Local uniquement", start: "Démarrer", stop: "Arrêter",
+      copyAddress: "Copier l'adresse", addressCopied: "Adresse copiée.", dismiss: "Fermer le message", refresh: "Actualiser",
+      openWindow: "Ouvrir la fenêtre", settings: "Réglages", quit: "Quitter", quitStop: "Quitter et arrêter les tunnels",
+      notProtected: "Ce tunnel n'a rien devant lui. Modifiez-le pour indiquer les e-mails autorisés, ou marquez-le public.",
+      idleStopped: (names) => `Arrêté faute de trafic : ${names}`,
       wait: "Laisser passer 30 minutes sans trafic", reset: "Réinitialiser la démo",
-      kindQuick: "rapide", kindDomain: "domaine", noProtection: "sans protection",
       flowLabel: "Démo d'une visite sur un tunnel protégé",
-      flowProtection: "Protection Access", flowOn: "Activée", flowOff: "Désactivée (public volontairement)",
+      flowPublic: "Public : pas de Cloudflare Access devant", flowSending: "Envoi…", flowIdle: "Le résultat s'affiche ici.",
       flowVisitor: "Visiteur", flowAllowed: "alice@example.com (autorisée)", flowDenied: "mallory@example.com (non autorisée)",
       flowSend: "Envoyer une visite",
       nodes: ["Visiteur", "Cloudflare", "Tunnel", "Votre service"],
@@ -253,6 +253,7 @@
         tab.setAttribute("aria-selected", String(i === index));
         tab.tabIndex = i === index ? 0 : -1;
         panels[i].hidden = i !== index;
+        panels[i].tabIndex = 0;
       });
       if (focus) tabs[index].focus();
     };
@@ -260,7 +261,9 @@
       tab.addEventListener("click", () => select(index));
       tab.addEventListener("keydown", (event) => {
         const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+        const edge = { Home: 0, End: tabs.length - 1 }[event.key];
         if (step) { event.preventDefault(); select((index + step + tabs.length) % tabs.length, true); }
+        else if (edge !== undefined) { event.preventDefault(); select(edge, true); }
       });
     });
     group.classList.add("ready");
@@ -268,131 +271,205 @@
   });
 
   // ---------------------------------------------------------------------------
-  // Landing: a menu bar panel you can operate.
+  // Landing: a menu bar panel you can operate. It mirrors the app's panel (PanelView.swift):
+  // same texts, same rows, same footer. Keep it in step with app/Resources/*/Localizable.strings.
   // ---------------------------------------------------------------------------
-  const iconUrl = (document.querySelector("link[rel=icon]") || {}).href || "";
-  const IDLE = 30;
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  function svg(box, attrs, ...shapes) {
+    const node = document.createElementNS(SVG_NS, "svg");
+    node.setAttribute("viewBox", box);
+    node.setAttribute("aria-hidden", "true");
+    node.setAttribute("focusable", "false");
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    for (const [tag, shape] of shapes) {
+      const part = document.createElementNS(SVG_NS, tag);
+      for (const [key, value] of Object.entries(shape)) part.setAttribute(key, value);
+      node.append(part);
+    }
+    return node;
+  }
+  const line = { fill: "none", stroke: "currentColor", "stroke-width": "1.4", "stroke-linecap": "round", "stroke-linejoin": "round" };
+  const ICON = {
+    laptop: () => svg("0 0 16 16", { class: "ic", ...line }, ["rect", { x: "2.5", y: "3.5", width: "11", height: "7", rx: "1" }], ["path", { d: "M1.5 12.5h13" }]),
+    cloud: () => svg("0 0 16 16", { class: "ic cloud", fill: "currentColor" }, ["path", { d: "M4.5 12.5a3 3 0 0 1-.3-6A4 4 0 0 1 12 6.5a3 3 0 0 1-.5 6z" }]),
+    timer: () => svg("0 0 16 16", { class: "ic", ...line }, ["circle", { cx: "8", cy: "9", r: "5" }], ["path", { d: "M8 9V6.5M6.5 1.5h3" }]),
+    connector: () => svg("0 0 16 16", { class: "ic", ...line }, ["path", { d: "M5.5 1.5v3.5M10.5 1.5v3.5M4 5h8v2.5a4 4 0 0 1-8 0zM8 11.5v3" }]),
+    info: () => svg("0 0 16 16", { class: "ic", ...line }, ["circle", { cx: "8", cy: "8", r: "6" }], ["path", { d: "M8 7.2v3.6M8 5v.1" }]),
+    warn: () => svg("0 0 16 16", { class: "ic", fill: "currentColor" }, ["path", { d: "M8 1.8 15 14H1z" }], ["path", { d: "M8 6.2v3.6M8 11.6v.1", stroke: "var(--mp-bg)", "stroke-width": "1.5", "stroke-linecap": "round" }]),
+    close: () => svg("0 0 16 16", { class: "ic", ...line }, ["path", { d: "M4 4l8 8M12 4l-8 8" }]),
+    copy: () => svg("0 0 16 16", { class: "ic", ...line }, ["rect", { x: "5.5", y: "5.5", width: "8", height: "8", rx: "1.5" }], ["path", { d: "M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5" }]),
+    window: () => svg("0 0 16 16", { class: "ic", ...line }, ["rect", { x: "1.5", y: "2.5", width: "13", height: "11", rx: "2" }], ["path", { d: "M1.5 5.5h13" }]),
+    gear: () => svg("0 0 16 16", { class: "ic", ...line }, ["circle", { cx: "8", cy: "8", r: "2.4" }], ["path", { d: "M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4" }]),
+    refresh: () => svg("0 0 16 16", { class: "ic", ...line }, ["path", { d: "M13.5 8A5.5 5.5 0 1 1 11.9 4.1M13.5 2.5v3h-3" }]),
+    // The menu bar icon: the app icon's shaker with its tunnel mouth (packaging/icon/AppIcon.svg).
+    shaker: () => svg("82 34 92 188", { class: "mb-shaker", fill: "currentColor", "fill-rule": "evenodd" },
+      ["path", { d: "M104 66 Q104 36 128 36 Q152 36 152 66 Z M90 74 H166 L174 96 H82 Z" }],
+      ["path", { d: "M84 104 H172 L162 212 Q161 222 151 222 H105 Q95 222 94 212 Z M108 206 V162 A20 20 0 0 1 148 162 V206 Z" }]),
+  };
 
   function startPanelDemo(mount) {
     const initial = () => [
-      { id: "app", name: "app.example.com", kind: "domain", guard: "on", on: true },
-      { id: "docs", name: "docs.example.com", kind: "domain", guard: "on", on: false },
-      { id: "blog", name: "blog.example.com", kind: "domain", guard: "none", on: false },
-      { id: "demo", name: "quiet-river-demo.trycloudflare.com", kind: "quick", guard: "quick", on: false },
+      { id: "app", name: "app.example.com", kind: "domain", guard: true, on: true, url: "https://app.example.com", target: "app.example.com → localhost:3000" },
+      { id: "docs", name: "docs.example.com", kind: "domain", guard: true, on: false, url: "https://docs.example.com", target: "docs.example.com → localhost:8080" },
+      { id: "blog", name: "blog.example.com", kind: "domain", guard: false, on: false, url: "https://blog.example.com", target: "blog.example.com → localhost:4000" },
+      { id: "demo", name: "Demo", kind: "quick", guard: true, on: false, url: "https://quiet-river-demo.trycloudflare.com", target: T.quickTarget("localhost:3000") },
+      { id: "db", name: "postgres-staging", kind: "forward", guard: true, on: false, pod: "postgres-0", address: "127.0.0.1:5432", target: "postgres:5432" },
     ];
     let tunnels = initial();
-    let note = {};
+    let banner = null;
+    let timers = [];
 
     const bar = h("div", { class: "mb-bar", "aria-hidden": "true" },
-      h("span", { class: "mb-app", text: T.panelTitle }),
-      h("span", { class: "mb-icon" }, iconUrl ? h("img", { src: iconUrl, alt: "", width: 18, height: 18 }) : null, h("b", { class: "mb-count" })));
-    const title = h("div", { class: "mp-title" });
+      h("span", { class: "mb-menus" }, ...T.menus.map((m, i) => h(i ? "span" : "b", { text: m }))),
+      h("span", { class: "mb-right" }, h("span", { class: "mb-icon" }, ICON.shaker(), h("b", { class: "mb-count" })), h("span", { text: T.clock })));
     const list = h("ul", { class: "mp-list" });
-    const wait = h("button", { class: "mp-link", type: "button", text: T.wait });
-    const reset = h("button", { class: "mp-link", type: "button", text: T.reset });
-    const panel = h("div", { class: "mp", role: "group", "aria-label": T.demoLabel }, title, list, h("div", { class: "mp-foot" }, wait, reset));
-    mount.replaceChildren(bar, panel, h("p", { class: "mp-hint", text: T.panelHint }));
+    const bannerSlot = h("div", { class: "mp-banner-slot" });
+    const quit = h("span", { class: "mp-quit" });
+    const head = h("div", { class: "mp-head" }, h("span", { class: "mp-title", text: T.panelTitle }), h("span", { class: "mp-icon-btn", title: T.refresh }, ICON.refresh()));
+    const foot = h("div", { class: "mp-foot", "aria-hidden": "true" },
+      h("span", { class: "mp-open" }, ICON.window(), T.openWindow),
+      h("span", { class: "mp-icon-btn", title: T.settings }, ICON.gear()),
+      quit);
+    const panel = h("div", { class: "mp", role: "group", "aria-label": T.demoLabel }, head, bannerSlot, list, foot);
+    const wait = h("button", { class: "btn ghost small", type: "button", text: T.wait });
+    const reset = h("button", { class: "btn ghost small", type: "button", text: T.reset });
+    mount.replaceChildren(bar, panel,
+      h("div", { class: "mp-ctl" }, wait, reset),
+      h("p", { class: "mp-hint", text: T.panelHint }));
 
+    const active = (t) => t.on || t.starting;
     const running = () => tunnels.filter((t) => t.on).length;
+    const address = (t) => (t.kind === "forward" ? t.address : t.on ? t.url : null);
 
-    function sub(t) {
-      if (note[t.id]) return { text: note[t.id].text, tone: note[t.id].tone };
-      if (t.on) {
-        if (t.kind === "quick") return { text: T.runningQuick, tone: "ok" };
-        if (t.guard === "public") return { text: T.runningPublic, tone: "warn" };
-        return { text: `${T.running} · ${T.idleNote(IDLE)}`, tone: "ok" };
-      }
-      if (t.guard === "none") return { text: `${T.stopped} · ${T.noProtection}`, tone: "" };
-      return { text: T.stopped, tone: "" };
+    function stateLine(t) {
+      if (t.starting) return T.starting;
+      if (t.kind === "forward" && t.on) return T.connected(t.pod);
+      if (t.on) return `${T.running} · ${t.url}`;
+      return `${T.stopped} · ${t.target}`;
+    }
+
+    function badges(t) {
+      const box = h("span", { class: "mp-badges", "aria-hidden": "true" });
+      if (t.kind === "forward") box.append(ICON.connector(), h("span", { class: "mp-tag", text: T.localOnly }));
+      else box.append(ICON.laptop());
+      if (t.kind === "domain") box.append(ICON.cloud());
+      if (t.kind === "quick") box.append(ICON.timer());
+      return box;
+    }
+
+    function glyph(t) {
+      if (t.starting) return h("span", { class: "g spin", "aria-hidden": "true" });
+      return h("span", { class: `g ${t.on ? "on" : "off"}`, "aria-hidden": "true" });
+    }
+
+    function row(t) {
+      const toggle = h("button", {
+        class: "sw", type: "button", role: "switch", "data-id": t.id,
+        "aria-checked": String(active(t)), "aria-label": t.kind === "forward" ? `${t.name} · ${T.localOnly}` : t.name,
+        title: active(t) ? T.stop : T.start,
+      });
+      toggle.addEventListener("click", () => flip(t));
+      const where = address(t);
+      const copy = where
+        ? h("button", { class: "mp-icon-btn", type: "button", "aria-label": T.copyAddress, title: T.copyAddress, onclick: () => show({ text: T.addressCopied }) }, ICON.copy())
+        : null;
+      return h("li", { class: "mp-row" },
+        glyph(t),
+        h("div", { class: "mp-text" },
+          h("span", { class: "mp-name" }, h("span", { class: "mp-name-text", text: t.name }), badges(t)),
+          h("span", { class: "mp-sub", text: stateLine(t) }),
+          t.kind === "forward" ? h("span", { class: "mp-addr", text: t.address }) : null),
+        copy, toggle);
     }
 
     function render() {
-      const sorted = [...tunnels].sort((a, b) => Number(b.on) - Number(a.on));
-      list.replaceChildren(...sorted.map((t) => {
-        const state = sub(t);
-        const refused = note[t.id] && note[t.id].refused;
-        const failed = refused;
-        const toggle = h("button", {
-          class: "sw", type: "button", role: "switch", "aria-checked": String(t.on), "aria-label": T.toggle(t.name),
-        });
-        toggle.addEventListener("click", () => flip(t));
-        const actions = refused
-          ? h("div", { class: "mp-actions" },
-              h("button", { class: "mp-btn", type: "button", text: T.protectIt, onclick: () => fix(t, "on") }),
-              h("button", { class: "mp-btn", type: "button", text: T.makePublic, onclick: () => fix(t, "public") }))
-          : null;
-        return h("li", { class: "mp-row" },
-          h("span", { class: `dot ${t.on ? "on" : failed ? "bad" : ""}`, "aria-hidden": "true" }),
-          h("div", { class: "mp-text" },
-            h("span", { class: "mp-name" }, t.name, h("small", { text: t.kind === "quick" ? T.kindQuick : T.kindDomain })),
-            h("span", { class: `mp-sub ${state.tone}`, text: state.text }),
-            actions),
-          toggle);
-      }));
+      const sorted = [...tunnels].sort((a, b) => Number(active(b)) - Number(active(a)));
+      list.replaceChildren(...sorted.map(row));
+      bannerSlot.replaceChildren(...(banner
+        ? [h("div", { class: banner.error ? "mp-banner err" : "mp-banner" },
+            banner.error ? ICON.warn() : ICON.info(),
+            h("span", { class: "mp-banner-text", text: banner.text }),
+            h("button", { class: "mp-icon-btn", type: "button", "aria-label": T.dismiss, title: T.dismiss, onclick: () => show(null) }, ICON.close()))]
+        : []));
       const n = running();
-      title.textContent = T.panelRunning(n);
+      quit.textContent = n ? T.quitStop : T.quit;
       bar.querySelector(".mb-count").textContent = n ? String(n) : "";
+      bar.classList.toggle("dim", n === 0);
+    }
+
+    function show(next) {
+      banner = next;
+      render();
+      if (next) say(next.text);
+    }
+
+    function focusSwitch(t) {
+      const el = list.querySelector(`.sw[data-id="${t.id}"]`);
+      if (el) el.focus();
     }
 
     function flip(t) {
-      delete note[t.id];
+      if (t.starting) return;
       if (t.on) {
         t.on = false;
-      } else if (t.guard === "none") {
-        note[t.id] = { text: T.refused, tone: "bad", refused: true };
-        say(T.refused);
+        banner = null;
+      } else if (!t.guard) {
+        show({ text: T.notProtected, error: true });
+        focusSwitch(t);
+        return;
       } else {
-        t.on = true;
+        banner = null;
+        t.starting = true;
+        timers.push(setTimeout(() => {
+          t.starting = false;
+          t.on = true;
+          render();
+          focusSwitch(t);
+          say(T.panelRunning(running()));
+        }, reduced ? 0 : 700));
       }
       render();
-      const el = [...list.querySelectorAll(".sw")].find((b) => b.getAttribute("aria-label") === T.toggle(t.name));
-      if (el) el.focus();
+      focusSwitch(t);
       say(T.panelRunning(running()));
-    }
-
-    function fix(t, how) {
-      t.guard = how;
-      if (how === "on") note[t.id] = { text: T.protectedNow, tone: "ok" };
-      else delete note[t.id];
-      render();
-      const el = [...list.querySelectorAll(".sw")].find((b) => b.getAttribute("aria-label") === T.toggle(t.name));
-      if (el) el.focus();
     }
 
     wait.addEventListener("click", () => {
-      tunnels.filter((t) => t.on).forEach((t) => { t.on = false; note[t.id] = { text: T.idleStopped, tone: "" }; });
+      const stopped = tunnels.filter((t) => t.on);
+      stopped.forEach((t) => { t.on = false; });
+      if (stopped.length) show({ text: T.idleStopped(stopped.map((t) => t.name).join(", ")) });
+      else render();
+    });
+    reset.addEventListener("click", () => {
+      timers.forEach(clearTimeout);
+      timers = [];
+      tunnels = initial();
+      banner = null;
       render();
       say(T.panelRunning(running()));
     });
-    reset.addEventListener("click", () => { tunnels = initial(); note = {}; render(); say(T.panelRunning(running())); });
     render();
   }
 
   const panelMount = document.getElementById("panel-demo");
   if (panelMount) {
     startPanelDemo(panelMount);
-    const art = panelMount.closest(".art");
-    if (art) art.classList.add("live");
   }
 
   // ---------------------------------------------------------------------------
   // Landing: follow one visit from the browser to your service.
   // ---------------------------------------------------------------------------
   function startFlowDemo(mount) {
-    const protection = h("input", { type: "checkbox", id: "flow-prot", checked: true });
+    const isPublic = h("input", { type: "checkbox", id: "flow-public" });
     const visitor = h("select", { id: "flow-who" },
       h("option", { value: "alice@example.com", text: T.flowAllowed }),
       h("option", { value: "mallory@example.com", text: T.flowDenied }));
     const send = h("button", { class: "btn primary", type: "button", text: T.flowSend });
     const nodes = T.nodes.map((name, i) => h("li", { class: "node" }, h("b", { text: name }), h("span", { text: T.nodeSub[i] })));
     const track = h("ol", { class: "track", "aria-hidden": "true" }, ...nodes);
-    const log = h("ol", { class: "flow-log", "aria-live": "polite" });
-    const status = h("span", { class: "flow-state", text: T.flowOn });
-    protection.addEventListener("change", () => { status.textContent = protection.checked ? T.flowOn : T.flowOff; });
+    const log = h("ol", { class: "flow-log", "aria-live": "polite" }, h("li", { class: "idle", text: T.flowIdle }));
     mount.replaceChildren(
       h("div", { class: "flow-controls" },
-        h("label", { class: "flow-field" }, h("span", { text: T.flowProtection }),
-          h("span", { class: "flow-switch" }, protection, status)),
+        h("label", { class: "flow-field" }, h("span", { class: "flow-switch" }, isPublic, T.flowPublic)),
         h("label", { class: "flow-field" }, h("span", { text: T.flowVisitor }), visitor),
         send),
       track, log);
@@ -402,7 +479,7 @@
     let timers = [];
     function script() {
       const who = visitor.value.split("@")[0];
-      const guarded = protection.checked;
+      const guarded = !isPublic.checked;
       const allowed = visitor.value.startsWith("alice");
       const steps = [{ node: 0, text: T.stepOpen(visitor.value) }];
       if (!guarded) {
@@ -428,6 +505,7 @@
       nodes.forEach((n) => n.classList.remove("on", "stop"));
       log.replaceChildren();
       send.disabled = true;
+      send.textContent = T.flowSending;
       script().forEach((step, i, all) => {
         const run = () => {
           if (step.node >= 0) {
@@ -435,7 +513,7 @@
             if (step.stop) nodes[step.node].classList.add("stop");
           }
           log.append(h("li", { class: step.tone || "", text: step.text }));
-          if (i === all.length - 1) send.disabled = false;
+          if (i === all.length - 1) { send.disabled = false; send.textContent = T.flowSend; }
         };
         if (reduced) run(); else timers.push(setTimeout(run, i * 800));
       });

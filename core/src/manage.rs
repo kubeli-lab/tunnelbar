@@ -42,7 +42,7 @@ pub fn create(
             account,
             &tunnel_id,
             &spec.hostname,
-            spec.target.trim(),
+            &spec.target_url(),
         )
         .and_then(|()| {
             if !spec.allowed_mail.is_empty() {

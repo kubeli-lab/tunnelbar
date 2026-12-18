@@ -26,6 +26,10 @@ pub struct Config {
     /// Minutes without traffic before a running Tunnel is stopped; 0 = never.
     #[serde(default = "default_idle_minutes")]
     pub idle_minutes: u32,
+    /// The first-launch import of a Kubeport configuration ran. A Forward the user deletes later
+    /// is not brought back by the next launch. Absent from the file until it is set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub imported_kubeport: bool,
     #[serde(default, rename = "tunnel")]
     pub tunnels: Vec<TunnelSpec>,
 }
@@ -36,6 +40,7 @@ impl Default for Config {
             cloudflared_path: String::new(),
             account_id: String::new(),
             idle_minutes: DEFAULT_IDLE_MINUTES,
+            imported_kubeport: false,
             tunnels: Vec::new(),
         }
     }
@@ -229,6 +234,130 @@ mod tests {
         assert_eq!(Config::default().idle_minutes, 30);
         let never: Config = toml::from_str("idle_minutes = 0").unwrap();
         assert_eq!(never.idle_minutes, 0);
+    }
+
+    #[test]
+    fn a_config_saved_before_forwards_existed_loads_unchanged_and_is_written_back_the_same() {
+        let path = temp_file("before-forwards");
+        let mut config = Config::default();
+        config.upsert(spec("1")).unwrap();
+        config.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("forward"), "{text}");
+        let loaded = Config::load(&path).unwrap();
+        assert_eq!(loaded, config);
+        assert!(loaded.tunnels[0].forward.is_unset());
+        loaded.save(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    }
+
+    /// Written by the code of the Forwards release, with every kind of Tunnel in it.
+    const BEFORE_ORIGIN: &str = include_str!("testdata/config-before-origin.toml");
+
+    #[test]
+    fn a_config_saved_before_cluster_origins_is_written_back_byte_for_byte() {
+        let path = temp_file("before-origin");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, BEFORE_ORIGIN).unwrap();
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.tunnels.len(), 6);
+        assert!(config.tunnels.iter().all(|t| t.origin.is_none()));
+        config.save(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), BEFORE_ORIGIN);
+    }
+
+    #[test]
+    fn the_kubeport_import_flag_is_absent_until_set_and_survives_a_save() {
+        let path = temp_file("imported-flag");
+        let mut config = Config::default();
+        config.upsert(spec("1")).unwrap();
+        config.save(&path).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("imported"));
+        assert!(!Config::load(&path).unwrap().imported_kubeport);
+
+        config.imported_kubeport = true;
+        config.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("imported_kubeport = true"), "{text}");
+        assert_eq!(Config::load(&path).unwrap(), config);
+    }
+
+    #[test]
+    fn a_cluster_origin_is_saved_with_its_tunnel_and_read_back() {
+        use crate::spec::{ClusterOrigin, Resource};
+        let path = temp_file("origin");
+        let mut config = Config::default();
+        config
+            .upsert(TunnelSpec {
+                id: "o".into(),
+                name: "site".into(),
+                kind: Kind::Managed,
+                hostname: "site.example.com".into(),
+                public: true,
+                origin: Some(ClusterOrigin {
+                    context: "orbstack".into(),
+                    namespace: "web".into(),
+                    resource: Resource::Service("site".into()),
+                    port: 80,
+                    local_port: 43210,
+                }),
+                ..TunnelSpec::default()
+            })
+            .unwrap();
+        config.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[tunnel.origin]"), "{text}");
+        assert_eq!(Config::load(&path).unwrap(), config);
+    }
+
+    #[test]
+    fn a_forward_is_saved_as_kind_forward_and_read_back() {
+        use crate::spec::{ForwardTarget, K8s, Resource};
+        let path = temp_file("forward");
+        let mut config = Config::default();
+        for (id, resource) in [
+            ("svc", Resource::Service("postgres".into())),
+            ("pod", Resource::Pod("postgres-0".into())),
+        ] {
+            config
+                .upsert(TunnelSpec {
+                    id: id.into(),
+                    name: id.into(),
+                    kind: Kind::Forward,
+                    k8s: K8s {
+                        context: "orbstack".into(),
+                        namespace: "data".into(),
+                    },
+                    forward: ForwardTarget {
+                        resource,
+                        remote_port: 5432,
+                        local_port: 15432,
+                    },
+                    idle_minutes: Some(0),
+                    ..TunnelSpec::default()
+                })
+                .unwrap();
+        }
+        config.upsert(spec("q")).unwrap();
+        config.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.matches("kind = \"forward\"").count(), 2, "{text}");
+        assert_eq!(Config::load(&path).unwrap(), config);
+    }
+
+    #[test]
+    fn upsert_refuses_an_invalid_forward() {
+        let mut config = Config::default();
+        let bad = TunnelSpec {
+            id: "f".into(),
+            name: "db".into(),
+            kind: Kind::Forward,
+            ..TunnelSpec::default()
+        };
+        assert!(matches!(
+            config.upsert(bad),
+            Err(ConfigError::Spec(SpecError::BadCluster(_)))
+        ));
     }
 
     #[test]

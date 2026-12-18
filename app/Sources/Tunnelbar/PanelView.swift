@@ -96,8 +96,9 @@ private struct PanelRow: View {
             }
             .buttonStyle(.plain)
             if let tunnel = entry.local {
-                if let url = tunnel.url {
-                    IconButton(title: L("row.copyUrl"), systemImage: "doc.on.doc") { model.copy(url) }
+                // A Forward's address is fixed: the button is there whether it runs or not.
+                if let address = tunnel.address {
+                    IconButton(title: L("row.copyUrl"), systemImage: "doc.on.doc") { model.copy(address) }
                 }
                 Toggle(
                     tunnel.spec.name,
