@@ -111,4 +111,5 @@ Maintainers only. Merging the release pull request that release-please keeps ope
 
 ## License
 
-By contributing you agree that your work is released under the [MIT License](LICENSE).
+By contributing you agree that your work is released under the [PolyForm Noncommercial License 1.0.0](LICENSE), and that the maintainers may also license it for
+commercial use.
