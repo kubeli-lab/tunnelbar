@@ -483,19 +483,7 @@ impl Workspace {
     pub(super) fn start_chained(&self, spec: &TunnelSpec, api_token: Option<&str>) -> Result<()> {
         spec.validate()?;
         let token = match spec.kind {
-            Kind::Managed => {
-                // A public hostname with nothing in front of it never starts by accident.
-                if spec.unprotected() {
-                    return Err(Error::NotProtected);
-                }
-                let auth = self.auth(api_token)?;
-                let r = &spec.remote;
-                Some(
-                    self.env
-                        .client
-                        .run_token(&auth.token, &r.account_id, &r.tunnel_id)?,
-                )
-            }
+            Kind::Managed => Some(self.managed_run_token(spec, api_token)?),
             _ => None,
         };
         if !lock(&self.supervisor).installed() {
