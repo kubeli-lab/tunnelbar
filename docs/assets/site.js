@@ -14,6 +14,7 @@
       permsProgress: (n, total) => `${n} of ${total} permissions set`,
       permsAll: "All set. Create the token.",
       table: "Table",
+      menus: ["Finder", "File", "Edit", "View"], clock: "9:41",
       panelTitle: "TunnelBar", panelRunning: (n) => (n === 1 ? "1 tunnel running" : `${n} tunnels running`),
       panelHint: "Try it: flip a switch. This is a demo.",
       demoLabel: "Demo of the menu bar panel",
@@ -52,6 +53,7 @@
       permsProgress: (n, total) => `${n} permissions sur ${total} réglées`,
       permsAll: "Tout est réglé. Créez le jeton.",
       table: "Tableau",
+      menus: ["Finder", "Fichier", "Édition", "Présentation"], clock: "9:41",
       panelTitle: "TunnelBar", panelRunning: (n) => (n === 1 ? "1 tunnel en cours" : `${n} tunnels en cours`),
       panelHint: "Essayez : basculez un interrupteur. C'est une démo.",
       demoLabel: "Démo du panneau de la barre de menus",
@@ -317,7 +319,9 @@
     let banner = null;
     let timers = [];
 
-    const bar = h("div", { class: "mb-bar", "aria-hidden": "true" }, h("span", { class: "mb-icon" }, ICON.shaker(), h("b", { class: "mb-count" })));
+    const bar = h("div", { class: "mb-bar", "aria-hidden": "true" },
+      h("span", { class: "mb-menus" }, ...T.menus.map((m, i) => h(i ? "span" : "b", { text: m }))),
+      h("span", { class: "mb-right" }, h("span", { class: "mb-icon" }, ICON.shaker(), h("b", { class: "mb-count" })), h("span", { text: T.clock })));
     const list = h("ul", { class: "mp-list" });
     const bannerSlot = h("div", { class: "mp-banner-slot" });
     const quit = h("span", { class: "mp-quit" });
@@ -449,8 +453,6 @@
   const panelMount = document.getElementById("panel-demo");
   if (panelMount) {
     startPanelDemo(panelMount);
-    const art = panelMount.closest(".art");
-    if (art) art.classList.add("live");
   }
 
   // ---------------------------------------------------------------------------

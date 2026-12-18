@@ -4,6 +4,7 @@ title: TunnelBar
 seo_title: "TunnelBar : les tunnels Cloudflare depuis la barre de menus de macOS"
 description: Lancez et gérez vos tunnels Cloudflare depuis la barre de menus de macOS.
 lang: fr
+layout_class: landing
 home: /fr.html
 guide: /guide.fr.html
 alt: /
@@ -12,81 +13,61 @@ alt_lang: en
 ---
 <section class="hero">
   <div class="wrap">
-    <div>
-      <h1>Les tunnels Cloudflare, <em>en un clic</em> depuis la barre de menus.</h1>
-      <p>Publiez un service de votre Mac, ou d'un cluster Kubernetes, sur votre propre domaine sans ouvrir de port. Chaque tunnel Domaine passe derrière Cloudflare Access : seules les personnes autorisées entrent.</p>
-      <div class="cta">
-        <a class="btn primary" href="#install">Installer</a>
-        <a class="btn ghost" href="{{ '/guide.fr.html' | relative_url }}">Lire le guide</a>
-        <a class="btn ghost" href="https://github.com/kubeli-lab/tunnelbar">Voir sur GitHub</a>
-      </div>
-      <p class="meta">macOS 14 ou plus récent · Apple silicon · libre et open source</p>
+    <h1>Les tunnels Cloudflare,<br>en un clic depuis la barre de menus.</h1>
+    <p class="sub">Publiez un service de votre Mac, ou d'un cluster Kubernetes, sur votre propre domaine sans ouvrir de port. Chaque tunnel Domaine passe derrière Cloudflare Access : seules les personnes autorisées entrent.</p>
+    <div class="cta">
+      <a class="btn primary" href="#install">Installer</a>
+      <a class="link" href="{{ '/guide.fr.html' | relative_url }}">Lire le guide &rsaquo;</a>
+      <a class="link" href="https://github.com/kubeli-lab/tunnelbar">Voir sur GitHub &rsaquo;</a>
     </div>
-    <div class="art"><img src="{{ '/assets/icon.png' | relative_url }}" alt="Icône de TunnelBar : un shaker à cocktail avec une bouche de tunnel" width="260" height="260"><div id="panel-demo"></div></div>
+    <p class="meta">macOS 14 ou plus récent · Apple silicon · libre et open source</p>
+  </div>
+  <div class="wrap wide">
+    <div class="desk">
+      <ul class="desk-notes" aria-label="Ce que le panneau vous donne">
+      <li><span class="n" aria-hidden="true">1</span><div><strong>Un interrupteur par tunnel</strong><span>Actif ou arrêté en un clic. Le nombre à côté de l'icône dit combien tournent.</span></div></li>
+      <li><span class="n" aria-hidden="true">2</span><div><strong>L'adresse, tout de suite</strong><span>Copiez-la d'un clic. Un tunnel Domaine sans rien devant lui refuse de démarrer.</span></div></li>
+      <li><span class="n" aria-hidden="true">3</span><div><strong>Il s'arrête quand on ne s'en sert pas</strong><span>Sans trafic, le tunnel s'arrête seul. Vous réglez le délai.</span></div></li>
+      </ul>
+      <div id="panel-demo"></div>
+    </div>
   </div>
 </section>
 
 <section class="section" id="features">
   <div class="wrap">
-    <h2>Ce qu'il fait</h2>
-    <p class="lead">Une petite app native. Elle crée, protège et lance vos tunnels, ouvre des ports locaux vers vos clusters, puis se fait discrète.</p>
-    <div class="tabs feat-tabs" data-tabs>
-      <div role="tablist" aria-label="Choisissez un objectif">
-        <button type="button" role="tab" id="f-dom" aria-controls="p-dom" aria-selected="true">Publier</button>
-        <button type="button" role="tab" id="f-quick" aria-controls="p-quick" aria-selected="false">Partager vite</button>
-        <button type="button" role="tab" id="f-cluster" aria-controls="p-cluster" aria-selected="false">Atteindre un cluster</button>
+    <h2>Trois choses à retenir</h2>
+    <div class="trio">
+      <article class="tile"><p class="kicker">Domaine</p><h3>Votre propre adresse</h3><p>Crée le tunnel, son enregistrement DNS et une application Cloudflare Access par l'API Cloudflare.</p></article>
+      <article class="tile"><p class="kicker">Sûr par défaut</p><h3>Protégé, sinon pas de démarrage</h3><p>Un tunnel Domaine sans rien devant lui refuse de démarrer, sauf si vous le rendez public volontairement.</p></article>
+      <article class="tile"><p class="kicker">Inactivité</p><h3>S'arrête quand on ne s'en sert pas</h3><p>Un tunnel sans trafic, ou un Forward sans connexion ouverte, s'arrête seul. Réglez le délai pour tout ou pour une seule entrée.</p></article>
+    </div>
+    <div class="band">
+      <div>
+        <p class="kicker">Kubernetes</p>
+        <h2>Un port de votre Mac, un Service du cluster.</h2>
+        <p>Un Forward ouvre un port sur <code>127.0.0.1</code> qui mène à un Service ou à un Pod d'un cluster Kubernetes. Il suit le Service : quand un pod s'arrête, les nouvelles connexions vont vers un autre pod Ready, donc un déploiement ne le casse pas.</p>
+        <p>Rien n'est publié, et il ne demande ni compte Cloudflare, ni jeton, ni nom d'hôte, ni Access. Seul votre compte sur ce Mac peut l'utiliser.</p>
       </div>
-      <div role="tabpanel" id="p-dom" aria-labelledby="f-dom" class="feat">
-        <h3 class="feat-title">Publier sur votre propre domaine</h3>
-        <ul class="feat-list">
-          <li><strong>Votre propre adresse.</strong><span>Crée le tunnel, son enregistrement DNS et une application Cloudflare Access par l'API Cloudflare.</span></li>
-          <li><strong>Protégé, sinon pas de démarrage.</strong><span>Un tunnel Domaine sans rien devant lui refuse de démarrer, sauf si vous le rendez public volontairement.</span></li>
-          <li><strong>Actif ou non en un clic.</strong><span>Chaque tunnel enregistré a un interrupteur dans le panneau de la barre de menus. Un nombre à côté de l'icône indique combien tournent.</span></li>
-          <li><strong>S'arrête quand on ne s'en sert pas.</strong><span>Un tunnel sans trafic s'arrête seul. Réglez le délai pour tout ou pour une seule entrée.</span></li>
-        </ul>
-        <div class="viz" aria-hidden="true">
-          <div class="v-head"><span>app.example.com</span><span class="v-sw"></span></div>
-          <div class="v-chip s2">Tunnel, enregistrement DNS et application Access créés</div>
-          <div class="v-chip s3"><span class="v-mono">https://app.example.com</span></div>
-          <div class="v-chip s4">Seuls les e-mails autorisés entrent</div>
-        </div>
-      </div>
-      <div role="tabpanel" id="p-quick" aria-labelledby="f-quick" class="feat">
-        <h3 class="feat-title">Partager une adresse jetable</h3>
-        <ul class="feat-list">
-          <li><strong>Une adresse temporaire.</strong><span>Une adresse <code>trycloudflare.com</code> pour une démo, sans compte.</span></li>
-          <li><strong>Ouverte à qui l'a.</strong><span>Sans e-mails autorisés, quiconque a l'adresse peut l'ouvrir, et l'app vous prévient.</span></li>
-        </ul>
-        <div class="viz" aria-hidden="true">
-          <div class="v-head"><span>Demo</span><span class="v-sw"></span></div>
-          <div class="v-chip s2"><span class="v-mono">https://quiet-river-demo.trycloudflare.com</span></div>
-          <div class="v-chip s3">Adresse temporaire, sans compte</div>
-          <div class="v-chip warn s4">Aucun e-mail défini : quiconque a l'adresse peut l'ouvrir</div>
-        </div>
-      </div>
-      <div role="tabpanel" id="p-cluster" aria-labelledby="f-cluster" class="feat">
-        <h3 class="feat-title">Atteindre un cluster</h3>
-        <ul class="feat-list">
-          <li><strong>Un port de votre Mac qui mène à un Service.</strong><span>Un Forward ouvre un port sur <code>127.0.0.1</code> qui mène à un Service ou à un Pod d'un cluster Kubernetes. Rien n'est publié, et il ne demande ni compte Cloudflare, ni jeton, ni nom d'hôte, ni Access. Seul votre compte sur ce Mac peut l'utiliser.</span></li>
-          <li><strong>Il suit le Service.</strong><span>Quand un pod s'arrête, les nouvelles connexions vont vers un autre pod Ready : un déploiement ne le casse pas.</span></li>
-          <li><strong>Un Service sur votre domaine.</strong><span>Un tunnel Domaine ou Rapide peut servir un Service du cluster. TunnelBar ouvre le Forward, lance <code>cloudflared</code>, puis les arrête ensemble.</span></li>
-          <li><strong>Dans le cluster.</strong><span>Un tunnel Domaine peut tourner comme Deployment <code>cloudflared</code> dans un espace de noms, par <code>kubectl</code>.</span></li>
-          <li><strong>Reprenez vos Forwards Kubeport.</strong><span>TunnelBar peut importer les Forwards d'une configuration Kubeport, une fois au premier lancement et à la demande depuis les réglages. Le fichier de Kubeport est seulement lu.</span></li>
-        </ul>
-        <div class="viz" aria-hidden="true">
-          <div class="v-head"><span>postgres-staging <span class="v-tag">Local uniquement</span></span><span class="v-sw"></span></div>
-          <div class="v-cluster">
-            <div class="v-box"><b>Votre Mac</b><span class="v-mono">127.0.0.1:5432</span></div>
-            <span class="v-arrow">&rarr;</span>
-            <div class="v-box"><b>Cluster</b>
-              <span class="v-pod pa v-mono">postgres-0</span>
-              <span class="v-pod pb v-mono">postgres-1</span>
-            </div>
+      <div class="viz" aria-hidden="true">
+        <div class="v-cluster">
+          <div class="v-box"><b>Votre Mac</b><span class="v-mono">127.0.0.1:5432</span></div>
+          <span class="v-arrow">&rarr;</span>
+          <div class="v-box"><b>Cluster</b>
+            <span class="v-pod pa v-mono">postgres-0</span>
+            <span class="v-pod pb v-mono">postgres-1</span>
           </div>
-          <div class="v-cap"><span class="ca">Connecté à postgres-0</span><span class="cb">Pod arrêté. Connecté à postgres-1</span></div>
         </div>
+        <div class="v-cap"><span class="ca">Connecté à postgres-0</span><span class="cb">Pod arrêté. Connecté à postgres-1</span></div>
       </div>
     </div>
+    <h3 class="also-h">Et aussi</h3>
+    <ul class="also">
+      <li><strong>Adresses jetables</strong><span>Une adresse <code>trycloudflare.com</code> temporaire pour une démo, sans compte. Sans e-mails autorisés, quiconque a l'adresse peut l'ouvrir, et l'app vous prévient.</span></li>
+      <li><strong>Un Service sur votre domaine</strong><span>Un tunnel Domaine ou Rapide peut servir un Service du cluster. TunnelBar ouvre le Forward, lance <code>cloudflared</code>, puis les arrête ensemble.</span></li>
+      <li><strong>Dans le cluster</strong><span>Un tunnel Domaine peut tourner comme Deployment <code>cloudflared</code> dans un espace de noms, par <code>kubectl</code>.</span></li>
+      <li><strong>Reprenez vos Forwards Kubeport</strong><span>TunnelBar peut importer les Forwards d'une configuration Kubeport, une fois au premier lancement et à la demande depuis les réglages. Le fichier de Kubeport est seulement lu.</span></li>
+    </ul>
   </div>
 </section>
 
