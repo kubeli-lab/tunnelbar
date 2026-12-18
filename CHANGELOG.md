@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.1](https://github.com/kubeli-lab/tunnelbar/compare/v0.2.0...v0.2.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* act on the UX review of the interface and align the guides ([#31](https://github.com/kubeli-lab/tunnelbar/issues/31)) ([3222224](https://github.com/kubeli-lab/tunnelbar/commit/3222224ce64403c58af6a3f01cac68d8284482e4))
+* keep credential plugin secrets out of the cluster catalog errors ([#32](https://github.com/kubeli-lab/tunnelbar/issues/32)) ([d9d3ab0](https://github.com/kubeli-lab/tunnelbar/commit/d9d3ab09745d7a29ba22c07029fa225f7ec435b9))
+* never show the lines of a kubeconfig that does not parse ([#42](https://github.com/kubeli-lab/tunnelbar/issues/42)) ([3efc26a](https://github.com/kubeli-lab/tunnelbar/commit/3efc26a75fcefd98f03af647e31e5a590c55a460))
+
 ## [0.2.0](https://github.com/kubeli-lab/tunnelbar/compare/v0.1.0...v0.2.0) (2026-12-17)
 
 
