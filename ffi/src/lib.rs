@@ -1024,6 +1024,14 @@ pub fn spec_facts(spec: SpecView) -> SpecFacts {
     }
 }
 
+/// A draft with what its kind does not use taken out (a Forward has no hostname, a tunnel no
+/// Forward fields, a cluster origin replaces the URL). The form keeps everything typed and asks
+/// this before it asks `spec_problem` or saves.
+#[uniffi::export]
+pub fn spec_for_kind(spec: SpecView) -> SpecView {
+    TunnelSpec::from(spec).for_kind().into()
+}
+
 /// What a form field is missing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum SpecProblem {
@@ -1661,6 +1669,31 @@ local_port = 15432
             origin: Some(service_origin()),
             ..quick()
         }
+    }
+
+    #[test]
+    fn the_form_asks_the_core_what_its_draft_is_for_its_kind() {
+        // The form holds a typed URL and a chosen Service at once. For a Quick tunnel the Service
+        // wins: the URL goes, and the draft is chained.
+        let both = SpecView {
+            target: "http://localhost:3000".into(),
+            ..quick_origin()
+        };
+        let cleaned = spec_for_kind(both);
+        assert!(cleaned.target.is_empty());
+        assert!(spec_facts(cleaned).chained);
+        // The same Service on a Forward is not a tunnel's origin.
+        let forward = SpecView {
+            kind: KindView::Forward,
+            ..quick_origin()
+        };
+        assert!(spec_for_kind(forward).origin.is_none());
+        // A Named tunnel cannot serve a Service either.
+        let named = SpecView {
+            kind: KindView::Named,
+            ..quick_origin()
+        };
+        assert!(!spec_facts(spec_for_kind(named)).chained);
     }
 
     #[test]

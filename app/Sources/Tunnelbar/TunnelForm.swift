@@ -51,9 +51,11 @@ struct TunnelForm: View {
     private var legacyNamed: Bool { kind == .named && editing != nil && !(editing?.drivenNamed ?? false) }
     private var managedReady: Bool { model.credentialsReady }
     private var isForward: Bool { kind == .forward }
-    /// Only a Quick or a Managed tunnel can serve a cluster Service.
-    private var usesService: Bool { (kind == .quick || kind == .managed) && serves == .service }
-    /// `cloudflared` in a cluster and a cluster origin exclude each other.
+    /// What the core makes of the draft: it serves a cluster Service (only a Quick or a Managed tunnel
+    /// can, and the Service replaces the URL). The core decides; the form only reads.
+    private var usesService: Bool { specFacts(spec: draft).chained }
+    /// The choice to run `cloudflared` in the cluster counts for a Managed tunnel that does not
+    /// serve a Service: a cluster origin and `cloudflared` in a cluster exclude each other.
     private var runsInCluster: Bool { kind == .managed && inCluster && !usesService }
     /// A Managed tunnel keeps the port the core chose when it was saved.
     private var savedPort: UInt16 { editing?.origin?.localPort ?? 0 }
@@ -69,30 +71,32 @@ struct TunnelForm: View {
     private var trimmedTarget: String { target.trimmingCharacters(in: .whitespaces) }
     private var trimmedHostname: String { hostname.trimmingCharacters(in: .whitespaces).lowercased() }
 
-    /// The spec as typed, untrimmed: the core normalizes it and says what is missing.
-    private var draft: SpecView {
+    /// Everything typed, whatever the kind: the core drops what the kind does not use.
+    private var typed: SpecView {
         SpecView(
-            id: editing?.id ?? newId, name: name, kind: kind, target: isForward || usesService ? "" : target,
-            allowedMail: isForward ? [] : mails.split(separator: ",").map(String.init), hostname: isForward ? "" : hostname,
+            id: editing?.id ?? newId, name: name, kind: kind, target: target,
+            allowedMail: mails.split(separator: ",").map(String.init), hostname: hostname,
             accountId: editing?.accountId ?? "", tunnelId: editing?.tunnelId ?? "", zoneId: editing?.zoneId ?? "",
             dnsRecordId: editing?.dnsRecordId ?? "", accessAppId: editing?.accessAppId ?? "",
-            public: !isForward && isPublic,
-            k8sContext: isForward ? forward.context : runsInCluster ? context : "",
-            k8sNamespace: isForward ? forward.namespace : runsInCluster ? namespace : "",
-            forwardResourceKind: isForward ? forward.kind : .service,
-            forwardResourceName: isForward ? forward.name : "",
-            forwardRemotePort: isForward ? forward.remote : 0, forwardLocalPort: isForward ? forward.local : 0,
-            origin: origin,
+            public: isPublic,
+            // One cluster field serves two things: the Forward's cluster, or the one `cloudflared` runs in.
+            k8sContext: isForward ? forward.context : inCluster ? context : "",
+            k8sNamespace: isForward ? forward.namespace : inCluster ? namespace : "",
+            forwardResourceKind: forward.kind, forwardResourceName: forward.name,
+            forwardRemotePort: forward.remote, forwardLocalPort: forward.local,
+            origin: serves == .service ? typedOrigin : nil,
             configPath: editing?.configPath ?? "", idleMinutes: idleChoice)
     }
 
-    /// The Service chosen. A Managed tunnel sends back the port the core saved; a Quick tunnel never
-    /// has one, and the core picks it at each start.
-    private var origin: ClusterOriginView? {
-        guard usesService else { return nil }
-        return ClusterOriginView(
+    /// The spec to validate and to save: as typed, minus what its kind does not use.
+    private var draft: SpecView { specForKind(spec: typed) }
+
+    /// The Service chosen. A Managed tunnel sends back the port the core saved; a Quick tunnel keeps
+    /// none, and the core picks it at each start.
+    private var typedOrigin: ClusterOriginView {
+        ClusterOriginView(
             context: originDraft.context, namespace: originDraft.namespace, resourceKind: originDraft.kind,
-            resourceName: originDraft.name, port: originDraft.remote, localPort: kind == .managed ? originDraft.stored : 0)
+            resourceName: originDraft.name, port: originDraft.remote, localPort: originDraft.stored)
     }
 
     /// The first thing that stops the form from being saved, in words; nil when it can be.

@@ -536,6 +536,38 @@ impl TunnelSpec {
     /// The spec as it is saved, whoever typed it: text trimmed, hostname in lowercase, and only
     /// the fields that mean something for the kind. A public Managed Tunnel is public on purpose,
     /// so it carries no emails.
+    /// A draft with what its kind does not use taken out, so that a form can hold everything the
+    /// user typed, switch kinds, and still send a spec the core accepts. The core keeps refusing
+    /// stray fields on a saved spec (`validate`): this is the one place that drops them.
+    ///
+    /// A Forward uses a cluster and a target resource, nothing of a tunnel. A tunnel uses no
+    /// Forward fields. Only a Quick or a Managed tunnel can serve a cluster Service, and then the
+    /// Service replaces the URL, and `cloudflared` runs on this Mac, not in a cluster. Only a
+    /// Managed tunnel can run `cloudflared` in a cluster.
+    pub fn for_kind(mut self) -> Self {
+        if self.kind == Kind::Forward {
+            self.target.clear();
+            self.hostname.clear();
+            self.allowed_mail.clear();
+            self.public = false;
+            self.remote = Remote::default();
+            self.config_path.clear();
+            self.origin = None;
+            return self;
+        }
+        self.forward = ForwardTarget::default();
+        if !matches!(self.kind, Kind::Quick | Kind::Managed) {
+            self.origin = None;
+        }
+        if self.origin.is_some() {
+            self.target.clear();
+        }
+        if self.kind != Kind::Managed || self.origin.is_some() {
+            self.k8s = K8s::default();
+        }
+        self
+    }
+
     pub fn normalized(mut self) -> Self {
         self.name = self.name.trim().to_owned();
         self.target = self.target.trim().to_owned();
@@ -857,6 +889,85 @@ mod tests {
             kind: Kind::Forward,
             ..TunnelSpec::default()
         }
+    }
+
+    #[test]
+    fn a_draft_for_its_kind_drops_what_the_kind_does_not_use() {
+        // A Forward form that still holds what was typed for a tunnel before the kind was switched:
+        // the core refuses it as it is, and accepts it once it is cleaned.
+        let stray = TunnelSpec {
+            target: "http://localhost:3000".into(),
+            hostname: "app.example.com".into(),
+            allowed_mail: vec!["me@x.fr".into()],
+            public: true,
+            config_path: "/tmp/c.yml".into(),
+            origin: Some(origin()),
+            ..forward()
+        };
+        assert_eq!(
+            stray.validate(),
+            Err(SpecError::ForwardWithTunnelField("target"))
+        );
+        let clean = stray.for_kind();
+        assert_eq!(clean.validate(), Ok(()));
+        assert!(clean.target.is_empty() && clean.hostname.is_empty() && clean.origin.is_none());
+        assert!(clean.allowed_mail.is_empty() && !clean.public && clean.config_path.is_empty());
+        assert_eq!(
+            clean.forward,
+            forward().forward,
+            "what a Forward uses stays"
+        );
+
+        // A tunnel keeps no Forward fields.
+        let tunnel = TunnelSpec {
+            forward: forward().forward,
+            ..managed(&["me@x.fr"], false)
+        };
+        assert_eq!(tunnel.for_kind().forward, ForwardTarget::default());
+    }
+
+    #[test]
+    fn a_cluster_origin_replaces_the_url_and_cloudflared_in_the_cluster() {
+        let in_cluster = K8s {
+            context: "orbstack".into(),
+            namespace: "web".into(),
+        };
+        // Managed: the origin wins over the URL and over `cloudflared` in a cluster.
+        let both = TunnelSpec {
+            // A Managed tunnel keeps the local port it was given.
+            origin: Some(ClusterOrigin {
+                local_port: 43210,
+                ..origin()
+            }),
+            k8s: in_cluster.clone(),
+            ..managed(&["me@x.fr"], false)
+        }
+        .for_kind();
+        assert!(both.target.is_empty() && both.k8s == K8s::default());
+        assert!(both.is_chained() && !both.in_cluster());
+        assert_eq!(both.validate(), Ok(()));
+        // No origin: `cloudflared` in a cluster stays, with its URL.
+        let deployed = TunnelSpec {
+            k8s: in_cluster.clone(),
+            ..managed(&["me@x.fr"], false)
+        }
+        .for_kind();
+        assert!(deployed.in_cluster() && !deployed.target.is_empty());
+        // Only a Quick or a Managed tunnel can serve a Service.
+        let named = TunnelSpec {
+            kind: Kind::Named,
+            origin: Some(origin()),
+            ..quick("web", &[])
+        }
+        .for_kind();
+        assert!(named.origin.is_none());
+        // A Quick tunnel runs on this Mac: no cluster of its own.
+        let quick = TunnelSpec {
+            k8s: in_cluster,
+            ..quick("http://localhost:3000", &[])
+        }
+        .for_kind();
+        assert_eq!(quick.k8s, K8s::default());
     }
 
     #[test]
