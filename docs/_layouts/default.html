@@ -3,8 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% if page.title and page.title != site.title %}{{ page.title }} · {% endif %}{{ site.title }}</title>
-  <meta name="description" content="{{ page.description | default: site.description }}">
+  {% capture page_title %}{% if page.seo_title %}{{ page.seo_title }}{% elsif page.title and page.title != site.title %}{{ page.title }} · {{ site.title }}{% else %}{{ site.title }}{% endif %}{% endcapture -%}
+  {%- assign page_description = page.description | default: site.description -%}
+  <title>{{ page_title }}</title>
+  <meta name="description" content="{{ page_description }}">
+  <link rel="canonical" href="{{ page.url | absolute_url }}">
+  {%- if page.alt %}
+  <link rel="alternate" hreflang="{{ page.lang }}" href="{{ page.url | absolute_url }}">
+  <link rel="alternate" hreflang="{{ page.alt_lang }}" href="{{ page.alt | absolute_url }}">
+  {%- endif %}
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="{{ site.title }}">
+  <meta property="og:title" content="{{ page_title }}">
+  <meta property="og:description" content="{{ page_description }}">
+  <meta property="og:url" content="{{ page.url | absolute_url }}">
+  <meta property="og:locale" content="{% if page.lang == 'fr' %}fr_FR{% else %}en_US{% endif %}">
+  <meta property="og:image" content="{{ '/assets/icon.png' | absolute_url }}">
+  <meta name="twitter:card" content="summary">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="{{ '/assets/icon.png' | relative_url }}">
   <link rel="stylesheet" href="{{ '/assets/style.css' | relative_url }}">
@@ -19,7 +34,7 @@
       </a>
       <span class="links">
         <a href="{{ page.guide | default: '/guide.html' | relative_url }}"{% if page.layout == 'guide' %} aria-current="page"{% endif %}>Guide</a>
-        <a href="{{ page.alt | relative_url }}" hreflang="{{ page.alt_lang }}">{{ page.alt_label }}</a>
+        <a href="{{ page.alt | relative_url }}" hreflang="{{ page.alt_lang }}" lang="{{ page.alt_lang }}">{{ page.alt_label }}</a>
         <a href="https://github.com/kubeli-lab/tunnelbar">GitHub</a>
       </span>
     </nav>
