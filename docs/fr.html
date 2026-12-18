@@ -1,6 +1,8 @@
 ---
 layout: default
 title: TunnelBar
+seo_title: "TunnelBar : les tunnels Cloudflare depuis la barre de menus de macOS"
+description: Lancez et gérez vos tunnels Cloudflare depuis la barre de menus de macOS.
 lang: fr
 home: /fr.html
 guide: /guide.fr.html
@@ -14,9 +16,11 @@ alt_lang: en
       <h1>Les tunnels Cloudflare, <em>en un clic</em> depuis la barre de menus.</h1>
       <p>Publiez un service de votre Mac, ou d'un cluster Kubernetes, sur votre propre domaine sans ouvrir de port. Chaque tunnel Domaine passe derrière Cloudflare Access : seules les personnes autorisées entrent.</p>
       <div class="cta">
-        <a class="btn primary" href="{{ '/guide.fr.html' | relative_url }}">Lire le guide</a>
+        <a class="btn primary" href="#install">Installer</a>
+        <a class="btn ghost" href="{{ '/guide.fr.html' | relative_url }}">Lire le guide</a>
         <a class="btn ghost" href="https://github.com/kubeli-lab/tunnelbar">Voir sur GitHub</a>
       </div>
+      <p class="meta">macOS 14 ou plus récent · Apple silicon · libre et open source</p>
     </div>
     <div class="art"><img src="{{ '/assets/icon.png' | relative_url }}" alt="Icône de TunnelBar : un shaker à cocktail avec une bouche de tunnel" width="260" height="260"><div id="panel-demo"></div></div>
   </div>
@@ -89,12 +93,12 @@ alt_lang: en
 <section class="section" id="visit">
   <div class="wrap">
     <h2>Ce qui arrive à une visite</h2>
-    <p class="lead">Désactivez la protection, changez de visiteur, puis envoyez une visite pour voir où elle s'arrête.</p>
+    <p class="lead">Marquez le tunnel public ou non, changez de visiteur, puis envoyez une visite pour voir où elle s'arrête.</p>
     <div id="flow-demo" class="flow"><p class="note">Avec la protection activée, une visite s'arrête chez Cloudflare si son e-mail n'est pas sur la liste autorisée. Votre Mac ne la voit jamais.</p></div>
   </div>
 </section>
 
-<section class="section">
+<section class="section" id="install">
   <div class="wrap">
     <h2>Pour commencer</h2>
     <p class="lead">Trois étapes. Le guide détaille chacune.</p>

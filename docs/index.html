@@ -1,6 +1,7 @@
 ---
 layout: default
 title: TunnelBar
+seo_title: "TunnelBar: Cloudflare Tunnels from the macOS menu bar"
 lang: en
 home: /
 guide: /guide.html
@@ -14,9 +15,11 @@ alt_lang: fr
       <h1>Cloudflare Tunnels, <em>one click</em> from your menu bar.</h1>
       <p>Publish a service of your Mac, or of a Kubernetes cluster, on your own domain without opening a port. Every domain tunnel sits behind Cloudflare Access, so only the people you allow get in.</p>
       <div class="cta">
-        <a class="btn primary" href="{{ '/guide.html' | relative_url }}">Read the guide</a>
+        <a class="btn primary" href="#install">Install</a>
+        <a class="btn ghost" href="{{ '/guide.html' | relative_url }}">Read the guide</a>
         <a class="btn ghost" href="https://github.com/kubeli-lab/tunnelbar">View on GitHub</a>
       </div>
+      <p class="meta">macOS 14 or later · Apple silicon · free and open source</p>
     </div>
     <div class="art"><img src="{{ '/assets/icon.png' | relative_url }}" alt="TunnelBar icon: a cocktail shaker with a tunnel mouth" width="260" height="260"><div id="panel-demo"></div></div>
   </div>
@@ -89,12 +92,12 @@ alt_lang: fr
 <section class="section" id="visit">
   <div class="wrap">
     <h2>What happens to a visit</h2>
-    <p class="lead">Turn the protection off, change the visitor, then send a visit to see where it stops.</p>
+    <p class="lead">Mark the tunnel public or not, change the visitor, then send a visit to see where it stops.</p>
     <div id="flow-demo" class="flow"><p class="note">With protection on, a visit stops at Cloudflare unless its email is on the allow list. Your Mac never sees it.</p></div>
   </div>
 </section>
 
-<section class="section">
+<section class="section" id="install">
   <div class="wrap">
     <h2>Get started</h2>
     <p class="lead">Three steps. The guide explains each one.</p>

@@ -1,6 +1,7 @@
 ---
 layout: guide
 title: "User guide"
+description: "The TunnelBar user guide: install, create the API token, publish a tunnel and fix problems."
 lang: en
 home: /
 guide: /guide.html

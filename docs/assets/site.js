@@ -27,7 +27,7 @@
       idleStopped: (names) => `Stopped for lack of traffic: ${names}`,
       wait: "Let 30 minutes pass with no traffic", reset: "Reset the demo",
       flowLabel: "Demo of a visit to a protected tunnel",
-      flowProtection: "Access protection", flowOn: "On", flowOff: "Off (public on purpose)",
+      flowPublic: "Public: no Cloudflare Access in front", flowSending: "Sending…", flowIdle: "The result appears here.",
       flowVisitor: "Visitor", flowAllowed: "alice@example.com (allowed)", flowDenied: "mallory@example.com (not allowed)",
       flowSend: "Send a visit",
       nodes: ["Visitor", "Cloudflare", "Tunnel", "Your service"],
@@ -65,7 +65,7 @@
       idleStopped: (names) => `Arrêté faute de trafic : ${names}`,
       wait: "Laisser passer 30 minutes sans trafic", reset: "Réinitialiser la démo",
       flowLabel: "Démo d'une visite sur un tunnel protégé",
-      flowProtection: "Protection Access", flowOn: "Activée", flowOff: "Désactivée (public volontairement)",
+      flowPublic: "Public : pas de Cloudflare Access devant", flowSending: "Envoi…", flowIdle: "Le résultat s'affiche ici.",
       flowVisitor: "Visiteur", flowAllowed: "alice@example.com (autorisée)", flowDenied: "mallory@example.com (non autorisée)",
       flowSend: "Envoyer une visite",
       nodes: ["Visiteur", "Cloudflare", "Tunnel", "Votre service"],
@@ -251,6 +251,7 @@
         tab.setAttribute("aria-selected", String(i === index));
         tab.tabIndex = i === index ? 0 : -1;
         panels[i].hidden = i !== index;
+        panels[i].tabIndex = 0;
       });
       if (focus) tabs[index].focus();
     };
@@ -258,7 +259,9 @@
       tab.addEventListener("click", () => select(index));
       tab.addEventListener("keydown", (event) => {
         const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+        const edge = { Home: 0, End: tabs.length - 1 }[event.key];
         if (step) { event.preventDefault(); select((index + step + tabs.length) % tabs.length, true); }
+        else if (edge !== undefined) { event.preventDefault(); select(edge, true); }
       });
     });
     group.classList.add("ready");
@@ -454,20 +457,17 @@
   // Landing: follow one visit from the browser to your service.
   // ---------------------------------------------------------------------------
   function startFlowDemo(mount) {
-    const protection = h("input", { type: "checkbox", id: "flow-prot", checked: true });
+    const isPublic = h("input", { type: "checkbox", id: "flow-public" });
     const visitor = h("select", { id: "flow-who" },
       h("option", { value: "alice@example.com", text: T.flowAllowed }),
       h("option", { value: "mallory@example.com", text: T.flowDenied }));
     const send = h("button", { class: "btn primary", type: "button", text: T.flowSend });
     const nodes = T.nodes.map((name, i) => h("li", { class: "node" }, h("b", { text: name }), h("span", { text: T.nodeSub[i] })));
     const track = h("ol", { class: "track", "aria-hidden": "true" }, ...nodes);
-    const log = h("ol", { class: "flow-log", "aria-live": "polite" });
-    const status = h("span", { class: "flow-state", text: T.flowOn });
-    protection.addEventListener("change", () => { status.textContent = protection.checked ? T.flowOn : T.flowOff; });
+    const log = h("ol", { class: "flow-log", "aria-live": "polite" }, h("li", { class: "idle", text: T.flowIdle }));
     mount.replaceChildren(
       h("div", { class: "flow-controls" },
-        h("label", { class: "flow-field" }, h("span", { text: T.flowProtection }),
-          h("span", { class: "flow-switch" }, protection, status)),
+        h("label", { class: "flow-field" }, h("span", { class: "flow-switch" }, isPublic, T.flowPublic)),
         h("label", { class: "flow-field" }, h("span", { text: T.flowVisitor }), visitor),
         send),
       track, log);
@@ -477,7 +477,7 @@
     let timers = [];
     function script() {
       const who = visitor.value.split("@")[0];
-      const guarded = protection.checked;
+      const guarded = !isPublic.checked;
       const allowed = visitor.value.startsWith("alice");
       const steps = [{ node: 0, text: T.stepOpen(visitor.value) }];
       if (!guarded) {
@@ -503,6 +503,7 @@
       nodes.forEach((n) => n.classList.remove("on", "stop"));
       log.replaceChildren();
       send.disabled = true;
+      send.textContent = T.flowSending;
       script().forEach((step, i, all) => {
         const run = () => {
           if (step.node >= 0) {
@@ -510,7 +511,7 @@
             if (step.stop) nodes[step.node].classList.add("stop");
           }
           log.append(h("li", { class: step.tone || "", text: step.text }));
-          if (i === all.length - 1) send.disabled = false;
+          if (i === all.length - 1) { send.disabled = false; send.textContent = T.flowSend; }
         };
         if (reduced) run(); else timers.push(setTimeout(run, i * 800));
       });

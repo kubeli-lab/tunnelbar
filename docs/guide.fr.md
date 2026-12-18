@@ -1,6 +1,7 @@
 ---
 layout: guide
 title: "Guide d'utilisation"
+description: "Le guide d'utilisation de TunnelBar : installation, jeton d'API, publication d'un tunnel et dépannage."
 lang: fr
 home: /fr.html
 guide: /guide.fr.html
