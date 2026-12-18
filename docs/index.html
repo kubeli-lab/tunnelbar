@@ -3,6 +3,7 @@ layout: default
 title: TunnelBar
 seo_title: "TunnelBar: Cloudflare Tunnels from the macOS menu bar"
 lang: en
+layout_class: landing
 home: /
 guide: /guide.html
 alt: /fr.html
@@ -11,81 +12,61 @@ alt_lang: fr
 ---
 <section class="hero">
   <div class="wrap">
-    <div>
-      <h1>Cloudflare Tunnels, <em>one click</em> from your menu bar.</h1>
-      <p>Publish a service of your Mac, or of a Kubernetes cluster, on your own domain without opening a port. Every domain tunnel sits behind Cloudflare Access, so only the people you allow get in.</p>
-      <div class="cta">
-        <a class="btn primary" href="#install">Install</a>
-        <a class="btn ghost" href="{{ '/guide.html' | relative_url }}">Read the guide</a>
-        <a class="btn ghost" href="https://github.com/kubeli-lab/tunnelbar">View on GitHub</a>
-      </div>
-      <p class="meta">macOS 14 or later · Apple silicon · free and open source</p>
+    <h1>Cloudflare Tunnels,<br>one click from your menu bar.</h1>
+    <p class="sub">Publish a service of your Mac, or of a Kubernetes cluster, on your own domain without opening a port. Every domain tunnel sits behind Cloudflare Access, so only the people you allow get in.</p>
+    <div class="cta">
+      <a class="btn primary" href="#install">Install</a>
+      <a class="link" href="{{ '/guide.html' | relative_url }}">Read the guide &rsaquo;</a>
+      <a class="link" href="https://github.com/kubeli-lab/tunnelbar">View on GitHub &rsaquo;</a>
     </div>
-    <div class="art"><img src="{{ '/assets/icon.png' | relative_url }}" alt="TunnelBar icon: a cocktail shaker with a tunnel mouth" width="260" height="260"><div id="panel-demo"></div></div>
+    <p class="meta">macOS 14 or later · Apple silicon · free and open source</p>
+  </div>
+  <div class="wrap wide">
+    <div class="desk">
+      <ul class="desk-notes" aria-label="What the panel gives you">
+      <li><span class="n" aria-hidden="true">1</span><div><strong>One switch per tunnel</strong><span>On or off in a click. The count next to the icon shows how many run.</span></div></li>
+      <li><span class="n" aria-hidden="true">2</span><div><strong>The address, right away</strong><span>Copy it in one click. A domain tunnel with nothing in front of it refuses to start.</span></div></li>
+      <li><span class="n" aria-hidden="true">3</span><div><strong>It stops when unused</strong><span>With no traffic, the tunnel stops by itself. You set the delay.</span></div></li>
+      </ul>
+      <div id="panel-demo"></div>
+    </div>
   </div>
 </section>
 
 <section class="section" id="features">
   <div class="wrap">
-    <h2>What it does</h2>
-    <p class="lead">A small native app. It creates, protects and runs your tunnels, opens local ports to your clusters, and gets out of the way.</p>
-    <div class="tabs feat-tabs" data-tabs>
-      <div role="tablist" aria-label="Choose a goal">
-        <button type="button" role="tab" id="f-dom" aria-controls="p-dom" aria-selected="true">Publish</button>
-        <button type="button" role="tab" id="f-quick" aria-controls="p-quick" aria-selected="false">Share fast</button>
-        <button type="button" role="tab" id="f-cluster" aria-controls="p-cluster" aria-selected="false">Reach a cluster</button>
+    <h2>Three things to know</h2>
+    <div class="trio">
+      <article class="tile"><p class="kicker">Domain</p><h3>Your own address</h3><p>Creates the tunnel, its DNS record and a Cloudflare Access application through the Cloudflare API.</p></article>
+      <article class="tile"><p class="kicker">Safe by default</p><h3>Protected or not started</h3><p>A domain tunnel with nothing in front of it refuses to start, unless you mark it public on purpose.</p></article>
+      <article class="tile"><p class="kicker">Idle</p><h3>Stops when unused</h3><p>A tunnel with no traffic, or a Forward with no open connection, stops by itself. Set the delay for everything or for one.</p></article>
+    </div>
+    <div class="band">
+      <div>
+        <p class="kicker">Kubernetes</p>
+        <h2>A port of your Mac, a Service of the cluster.</h2>
+        <p>A Forward opens a port on <code>127.0.0.1</code> that leads to a Service or a Pod of a Kubernetes cluster. It follows the Service: when a pod stops, new connections go to another Ready pod, so a rollout does not break it.</p>
+        <p>Nothing is published, and it needs no Cloudflare account, token, hostname or Access. Only your account on this Mac can use it.</p>
       </div>
-      <div role="tabpanel" id="p-dom" aria-labelledby="f-dom" class="feat">
-        <h3 class="feat-title">Publish on your own domain</h3>
-        <ul class="feat-list">
-          <li><strong>Your own address.</strong><span>Creates the tunnel, its DNS record and a Cloudflare Access application through the Cloudflare API.</span></li>
-          <li><strong>Protected or not started.</strong><span>A domain tunnel with nothing in front of it refuses to start, unless you mark it public on purpose.</span></li>
-          <li><strong>On and off in a click.</strong><span>Every saved tunnel has a switch in the menu bar panel. A count next to the icon shows how many run.</span></li>
-          <li><strong>Stops when unused.</strong><span>A tunnel with no traffic stops by itself. Set the delay for everything or for one.</span></li>
-        </ul>
-        <div class="viz" aria-hidden="true">
-          <div class="v-head"><span>app.example.com</span><span class="v-sw"></span></div>
-          <div class="v-chip s2">Tunnel, DNS record and Access application created</div>
-          <div class="v-chip s3"><span class="v-mono">https://app.example.com</span></div>
-          <div class="v-chip s4">Only the e-mails you allow get in</div>
-        </div>
-      </div>
-      <div role="tabpanel" id="p-quick" aria-labelledby="f-quick" class="feat">
-        <h3 class="feat-title">Share a throwaway address</h3>
-        <ul class="feat-list">
-          <li><strong>A temporary address.</strong><span>A <code>trycloudflare.com</code> address for a demo, no account needed.</span></li>
-          <li><strong>Open to whoever has it.</strong><span>Without allowed e-mails, anyone who has the address can open it, and the app warns you.</span></li>
-        </ul>
-        <div class="viz" aria-hidden="true">
-          <div class="v-head"><span>Demo</span><span class="v-sw"></span></div>
-          <div class="v-chip s2"><span class="v-mono">https://quiet-river-demo.trycloudflare.com</span></div>
-          <div class="v-chip s3">Temporary address, no account needed</div>
-          <div class="v-chip warn s4">No e-mail set: anyone with the address can open it</div>
-        </div>
-      </div>
-      <div role="tabpanel" id="p-cluster" aria-labelledby="f-cluster" class="feat">
-        <h3 class="feat-title">Reach a cluster</h3>
-        <ul class="feat-list">
-          <li><strong>A port of your Mac that reaches a Service.</strong><span>A Forward opens a port on <code>127.0.0.1</code> that leads to a Service or a Pod of a Kubernetes cluster. Nothing is published, and it needs no Cloudflare account, token, hostname or Access. Only your account on this Mac can use it.</span></li>
-          <li><strong>It follows the Service.</strong><span>When a pod stops, new connections go to another Ready pod, so a rollout does not break it.</span></li>
-          <li><strong>A Service on your domain.</strong><span>A Domain or Quick tunnel can serve a cluster Service. TunnelBar opens the Forward, starts <code>cloudflared</code>, and stops them together.</span></li>
-          <li><strong>Run it in the cluster.</strong><span>A domain tunnel can run as a <code>cloudflared</code> Deployment in a namespace, through <code>kubectl</code>.</span></li>
-          <li><strong>Bring your Kubeport Forwards.</strong><span>TunnelBar can import the Forwards of a Kubeport configuration, once at first launch and on demand from the settings. The Kubeport file is only read.</span></li>
-        </ul>
-        <div class="viz" aria-hidden="true">
-          <div class="v-head"><span>postgres-staging <span class="v-tag">Local only</span></span><span class="v-sw"></span></div>
-          <div class="v-cluster">
-            <div class="v-box"><b>Your Mac</b><span class="v-mono">127.0.0.1:5432</span></div>
-            <span class="v-arrow">&rarr;</span>
-            <div class="v-box"><b>Cluster</b>
-              <span class="v-pod pa v-mono">postgres-0</span>
-              <span class="v-pod pb v-mono">postgres-1</span>
-            </div>
+      <div class="viz" aria-hidden="true">
+        <div class="v-cluster">
+          <div class="v-box"><b>Your Mac</b><span class="v-mono">127.0.0.1:5432</span></div>
+          <span class="v-arrow">&rarr;</span>
+          <div class="v-box"><b>Cluster</b>
+            <span class="v-pod pa v-mono">postgres-0</span>
+            <span class="v-pod pb v-mono">postgres-1</span>
           </div>
-          <div class="v-cap"><span class="ca">Connected to postgres-0</span><span class="cb">Pod stopped. Connected to postgres-1</span></div>
         </div>
+        <div class="v-cap"><span class="ca">Connected to postgres-0</span><span class="cb">Pod stopped. Connected to postgres-1</span></div>
       </div>
     </div>
+    <h3 class="also-h">And also</h3>
+    <ul class="also">
+      <li><strong>Throwaway addresses</strong><span>A temporary <code>trycloudflare.com</code> address for a demo, no account needed. Without allowed e-mails, anyone who has the address can open it, and the app warns you.</span></li>
+      <li><strong>A Service on your domain</strong><span>A Domain or Quick tunnel can serve a cluster Service. TunnelBar opens the Forward, starts <code>cloudflared</code>, and stops them together.</span></li>
+      <li><strong>Run it in the cluster</strong><span>A domain tunnel can run as a <code>cloudflared</code> Deployment in a namespace, through <code>kubectl</code>.</span></li>
+      <li><strong>Bring your Kubeport Forwards</strong><span>TunnelBar can import the Forwards of a Kubeport configuration, once at first launch and on demand from the settings. The Kubeport file is only read.</span></li>
+    </ul>
   </div>
 </section>
 
