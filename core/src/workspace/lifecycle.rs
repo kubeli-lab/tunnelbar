@@ -31,16 +31,8 @@ impl Workspace {
             lock(&self.supervisor).start(&spec)?;
             return Ok(());
         }
-        // A public hostname with nothing in front of it never starts by accident.
-        if spec.unprotected() {
-            return Err(Error::NotProtected);
-        }
-        let auth = self.auth(api_token)?;
+        let run_token = self.managed_run_token(&spec, api_token)?;
         let r = &spec.remote;
-        let run_token = self
-            .env
-            .client
-            .run_token(&auth.token, &r.account_id, &r.tunnel_id)?;
         if placement == Placement::Deployment {
             // The token goes into a Secret in the namespace, through kubectl's standard input.
             let name = k8s::resource_name(&r.tunnel_id)?;
@@ -50,6 +42,26 @@ impl Workspace {
         }
         lock(&self.supervisor).start_with_env(&spec, &[("TUNNEL_TOKEN", run_token.as_str())])?;
         Ok(())
+    }
+
+    /// What stops a Managed Tunnel from starting, wherever it runs, and the token it runs with:
+    /// no protection in front of its hostname, no Cloudflare credentials, no token to fetch.
+    /// Only for a Managed Tunnel.
+    pub(super) fn managed_run_token(
+        &self,
+        spec: &TunnelSpec,
+        api_token: Option<&str>,
+    ) -> Result<String> {
+        // A public hostname with nothing in front of it never starts by accident.
+        if spec.unprotected() {
+            return Err(Error::NotProtected);
+        }
+        let auth = self.auth(api_token)?;
+        let r = &spec.remote;
+        Ok(self
+            .env
+            .client
+            .run_token(&auth.token, &r.account_id, &r.tunnel_id)?)
     }
 
     /// Stops a Tunnel: ends its process, or scales its Deployment to zero when it runs in a
