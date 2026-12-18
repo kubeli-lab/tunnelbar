@@ -1929,6 +1929,34 @@ local_port = 15432
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// The delete dialog offers "delete in Cloudflare" to exactly the entries that have something
+    /// there, and the app reads it from here: `remote_backed` is the whole rule.
+    #[test]
+    fn only_what_the_app_created_in_cloudflare_is_remote_backed() {
+        let kind = |kind, tunnel_id: &str| {
+            spec_facts(
+                TunnelSpec {
+                    kind,
+                    remote: Remote {
+                        tunnel_id: tunnel_id.into(),
+                        ..Remote::default()
+                    },
+                    ..TunnelSpec::default()
+                }
+                .into(),
+            )
+            .remote_backed
+        };
+        assert!(kind(Kind::Managed, "t1"));
+        assert!(kind(Kind::Named, "t1"), "a Named tunnel the app created");
+        assert!(
+            !kind(Kind::Named, ""),
+            "an older Named tunnel: not ours to delete"
+        );
+        assert!(!kind(Kind::Quick, ""));
+        assert!(!kind(Kind::Forward, ""));
+    }
+
     #[test]
     fn the_rules_swift_shows_are_the_cores() {
         let managed = SpecView {
