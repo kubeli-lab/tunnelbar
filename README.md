@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/kubeli-lab/tunnelbar/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/kubeli-lab/tunnelbar/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/kubeli-lab/tunnelbar/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/kubeli-lab/tunnelbar"></a>
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/kubeli-lab/tunnelbar"></a>
+  <a href="LICENSE"><img alt="Apache 2.0 license" src="https://img.shields.io/github/license/kubeli-lab/tunnelbar"></a>
   <img alt="macOS 14 or later" src="https://img.shields.io/badge/macOS-14%2B-informational">
 </p>
 
@@ -153,4 +153,6 @@ and approve pull requests" must be on.
 
 ## License
 
-[MIT](LICENSE)
+[Apache License 2.0](LICENSE).
+
+Versions up to 0.2.1 were released under the MIT License and stay available under it.

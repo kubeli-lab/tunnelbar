@@ -111,4 +111,4 @@ Maintainers only. Merging the release pull request that release-please keeps ope
 
 ## License
 
-By contributing you agree that your work is released under the [MIT License](LICENSE).
+By contributing you agree that your work is released under the [Apache License 2.0](LICENSE), as section 5 of that license says.
