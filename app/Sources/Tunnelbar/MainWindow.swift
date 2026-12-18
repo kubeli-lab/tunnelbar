@@ -276,18 +276,17 @@ private struct TunnelDetail: View {
             }
         }
         .confirmationDialog(L("row.deleteTitle", spec.name), isPresented: $confirmingDelete, titleVisibility: .visible) {
-            if spec.kind == .forward {
-                Button(L("row.deleteForwardYes"), role: .destructive) { model.forget(spec.id) }
-            } else {
+            // What there is to delete in Cloudflare is the core's fact. Without any (a Forward),
+            // deleting is forgetting.
+            if spec.remoteBacked {
                 Button(L("row.deleteYes"), role: .destructive) { model.deleteRemoteBacked(spec) }
                 Button(L("row.forget")) { model.forget(spec.id) }
+            } else {
+                Button(L("row.deleteForwardYes"), role: .destructive) { model.forget(spec.id) }
             }
             Button(L("form.cancel"), role: .cancel) {}
         } message: {
-            switch spec.kind {
-            case .forward: Text(L("row.deleteConfirmForward"))
-            default: Text(deleteMessage)
-            }
+            Text(spec.remoteBacked ? deleteMessage : L("row.deleteConfirmForward"))
         }
         .confirmationDialog(L("row.removeTitle", spec.name), isPresented: $confirmingRemove, titleVisibility: .visible) {
             Button(L("row.remove"), role: .destructive) { model.forget(spec.id) }
