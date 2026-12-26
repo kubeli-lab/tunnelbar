@@ -91,10 +91,12 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
 
-  # The SwiftUI app against the freshly generated bindings, and its translations.
+  # The SwiftUI app against the freshly generated bindings, and its translations. Pull requests
+  # only: the code on main has just passed it there, and a macOS runner can queue for minutes,
+  # which would hold back the next run on main (the `rust` job there fills the build cache).
   app:
     needs: changes
-    if: needs.changes.outputs.app == 'true'
+    if: github.event_name == 'pull_request' && needs.changes.outputs.app == 'true'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
