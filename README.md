@@ -5,8 +5,9 @@
 <h1 align="center">TunnelBar</h1>
 
 <p align="center">
-  Run and manage Cloudflare Tunnels from the macOS menu bar.<br>
-  Publish a service of your Mac, or of a Kubernetes cluster, on a public hostname without opening a port.
+  Cloudflare Tunnels and Kubernetes port-forwards, from the macOS menu bar.<br>
+  Open a local port on any Kubernetes Service that survives rollouts, or publish a service of your Mac or of a
+  cluster on a public hostname without opening a port.
 </p>
 
 <p align="center">
@@ -25,13 +26,18 @@
 
 ---
 
-TunnelBar puts every tunnel you use behind one switch in the menu bar. It creates the tunnel in your Cloudflare
-account, adds the DNS record, puts Cloudflare Access in front of it, runs `cloudflared`, and stops the tunnel
-when nobody uses it any more. It also opens ports on your Mac that reach a Kubernetes Service, without publishing
-anything.
+TunnelBar puts every port-forward and every tunnel you use behind one switch in the menu bar. A Forward opens a
+port on your Mac that reaches a Kubernetes Service and follows its pods through rollouts, without publishing
+anything. A tunnel is created in your Cloudflare account with its DNS record and Cloudflare Access in front of it,
+run through `cloudflared`, and stopped when nobody uses it any more.
 
 ## Features
 
+- **Forwards.** A port on this Mac, on `127.0.0.1` only and for your account only, that reaches a Service or a
+  Pod of a Kubernetes cluster. It follows the Service: when a pod stops, new connections go to another Ready pod.
+  Nothing is published, and neither a Cloudflare token nor `kubectl` is needed.
+- **Import from Kubeport.** TunnelBar can import the Forwards of an existing Kubeport configuration, once at
+  first launch and on demand from the settings. The Kubeport file is only read.
 - **Domain tunnels.** Created in your Cloudflare account through the API, with a DNS record for the hostname
   you choose and a Cloudflare Access application in front of it. A tunnel without Access protection does not
   start unless you mark it public on purpose.
@@ -45,11 +51,6 @@ anything.
 - **Idle timeout.** A tunnel with no traffic, or a Forward with no open connection, stops after 30 minutes by
   default; set it globally or per entry.
 - **Kubernetes.** A domain tunnel can run as a `cloudflared` Deployment in a namespace, through `kubectl`.
-- **Forwards.** A port on this Mac, on `127.0.0.1` only and for your account only, that reaches a Service or a
-  Pod of a Kubernetes cluster. It follows the Service: when a pod stops, new connections go to another Ready pod.
-  Nothing is published, and neither a Cloudflare token nor `kubectl` is needed.
-- **Import from Kubeport.** TunnelBar can import the Forwards of an existing Kubeport configuration, once at
-  first launch and on demand from the settings. The Kubeport file is only read.
 - **Publish a cluster Service.** A Domain or Quick tunnel can serve a Service or a Pod of a Kubernetes cluster:
   TunnelBar starts a Forward to it, then `cloudflared` on this Mac, and stops them together.
 - **Discovery.** The form of a Domain or Quick tunnel lists the Docker containers, Compose services and
