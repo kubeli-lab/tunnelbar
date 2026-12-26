@@ -434,9 +434,9 @@ mod tests {
     const SERVICES: &str = r#"{"items":[
       {"metadata":{"name":"kubernetes","namespace":"default"},"spec":{"type":"ClusterIP","clusterIP":"10.0.0.1","ports":[{"name":"https","port":443,"protocol":"TCP"}]}},
       {"metadata":{"name":"kube-dns","namespace":"kube-system"},"spec":{"clusterIP":"10.0.0.2","ports":[{"name":"dns","port":53,"protocol":"UDP"}]}},
-      {"metadata":{"name":"maat-db","namespace":"maat"},"spec":{"clusterIP":"None","ports":[{"name":"postgres","port":5432,"protocol":"TCP"}]}},
-      {"metadata":{"name":"maat-garage","namespace":"maat"},"spec":{"clusterIP":"10.0.0.3","ports":[{"name":"s3","port":3900,"protocol":"TCP"}]}},
-      {"metadata":{"name":"maat-mcp","namespace":"maat"},"spec":{"clusterIP":"10.0.0.4","ports":[{"name":"http","port":80,"protocol":"TCP"}]}},
+      {"metadata":{"name":"demo-db","namespace":"demo"},"spec":{"clusterIP":"None","ports":[{"name":"postgres","port":5432,"protocol":"TCP"}]}},
+      {"metadata":{"name":"demo-s3","namespace":"demo"},"spec":{"clusterIP":"10.0.0.3","ports":[{"name":"s3","port":3900,"protocol":"TCP"}]}},
+      {"metadata":{"name":"demo-api","namespace":"demo"},"spec":{"clusterIP":"10.0.0.4","ports":[{"name":"http","port":80,"protocol":"TCP"}]}},
       {"metadata":{"name":"web","namespace":"a"},"spec":{"clusterIP":"10.0.0.5","ports":[{"port":8080}]}},
       {"metadata":{"name":"web","namespace":"b"},"spec":{"clusterIP":"10.0.0.6","ports":[{"port":8080}]}},
       {"metadata":{"name":"ext","namespace":"a"},"spec":{"type":"ExternalName","clusterIP":"","ports":[{"port":80}]}}
@@ -449,8 +449,8 @@ mod tests {
             .iter()
             .map(|f| format!("{}/{}:{}", f.namespace, f.service, f.port))
             .collect();
-        assert_eq!(ids, ["maat/maat-mcp:80", "a/web:8080", "b/web:8080"]);
-        assert_eq!(found[0].target, "http://maat-mcp:80");
+        assert_eq!(ids, ["demo/demo-api:80", "a/web:8080", "b/web:8080"]);
+        assert_eq!(found[0].target, "http://demo-api:80");
         assert_eq!(found[0].context, "orbstack");
     }
 
@@ -522,7 +522,7 @@ mod tests {
         let mut found = parse_services(SERVICES, "orbstack");
         suggest(&mut found, &[], "");
         let names: Vec<&str> = found.iter().map(|f| f.name.as_str()).collect();
-        assert_eq!(names, ["maat-mcp", "a-web", "b-web"]);
+        assert_eq!(names, ["demo-api", "a-web", "b-web"]);
         assert!(found.iter().all(|f| f.hostname.is_empty()));
     }
 
@@ -564,7 +564,7 @@ mod tests {
         assert_eq!(
             taken,
             [
-                ("maat/maat-mcp:80".to_owned(), false),
+                ("demo/demo-api:80".to_owned(), false),
                 ("a/web:8080".to_owned(), true),
                 ("b/web:8080".to_owned(), false),
             ]
