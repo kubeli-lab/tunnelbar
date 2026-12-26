@@ -72,25 +72,31 @@ jobs:
           echo "rust=$(affects "$rust")" >> "$GITHUB_OUTPUT"
           echo "app=$(affects "$rust|$app")" >> "$GITHUB_OUTPUT"
 
-  # The Rust core and the UniFFI bridge. macOS: the core runs `tar`, `shasum` and shell scripts
-  # the way they are on a Mac, and its tests do too.
+  # The Rust core and the UniFFI bridge. Linux: the core has a Linux code path, and a standard
+  # GitHub-hosted runner starts at once, where a macOS one can queue for minutes.
   rust:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Only main writes the cache: a pull request reads it.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
 
-  # The SwiftUI app against the freshly generated bindings, and its translations.
+  # The SwiftUI app against the freshly generated bindings, and its translations. Pull requests
+  # only: the code on main has just passed it there, and a macOS runner can queue for minutes,
+  # which would hold back the next run on main (the `rust` job there fills the build cache).
   app:
     needs: changes
-    if: needs.changes.outputs.app == 'true'
+    if: github.event_name == 'pull_request' && needs.changes.outputs.app == 'true'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
