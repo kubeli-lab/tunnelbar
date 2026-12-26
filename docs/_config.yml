@@ -1,5 +1,5 @@
 title: TunnelBar
-description: Run and manage Cloudflare Tunnels from the macOS menu bar
+description: Cloudflare Tunnels and Kubernetes port-forwards from the macOS menu bar
 url: https://kubeli-lab.github.io
 baseurl: /tunnelbar
 markdown: kramdown
