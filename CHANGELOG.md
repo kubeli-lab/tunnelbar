@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.3](https://github.com/kubeli-lab/tunnelbar/compare/v0.2.2...v0.2.3) (2026-12-26)
+
+
+### Bug Fixes
+
+* **deps:** update kube to 5.3.0 ([#55](https://github.com/kubeli-lab/tunnelbar/issues/55)) ([03901b3](https://github.com/kubeli-lab/tunnelbar/commit/03901b35bc7f9eee1b1eafe97ab36d65a609903f))
+
 ## [0.2.2](https://github.com/kubeli-lab/tunnelbar/compare/v0.2.1...v0.2.2) (2026-12-18)
 
 
